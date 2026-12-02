@@ -328,7 +328,7 @@ async function run() {
          colegiado_id VARCHAR(50) NULL,
          cip VARCHAR(50) NULL,
          dni_hash VARCHAR(64) NULL,
-         estado VARCHAR(30) NOT NULL CONSTRAINT DF_act_ses_estado DEFAULT 'PREGUNTAS_PENDIENTES',
+         estado VARCHAR(50) NOT NULL CONSTRAINT DF_act_ses_estado DEFAULT 'PREGUNTAS_PENDIENTES',
          preguntas_json NVARCHAR(MAX) NULL,
          pregunta_actual_idx INT NOT NULL CONSTRAINT DF_act_ses_preg_idx DEFAULT 0,
          recargas_usadas INT NOT NULL CONSTRAINT DF_act_ses_recargas DEFAULT 0,
@@ -365,6 +365,7 @@ async function run() {
        ALTER TABLE actualizacion_sesiones ALTER COLUMN colegiado_id VARCHAR(50) NULL;
        ALTER TABLE actualizacion_sesiones ALTER COLUMN cip VARCHAR(50) NULL;
        ALTER TABLE actualizacion_sesiones ALTER COLUMN dni_hash VARCHAR(64) NULL;
+       ALTER TABLE actualizacion_sesiones ALTER COLUMN estado VARCHAR(50) NOT NULL;
        IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_actualizacion_sesiones_identificador' AND object_id = OBJECT_ID('actualizacion_sesiones'))
          CREATE INDEX IX_actualizacion_sesiones_identificador ON actualizacion_sesiones(identificador_hash);
      END`,

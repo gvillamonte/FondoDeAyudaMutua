@@ -674,7 +674,7 @@ model ActualizacionSesion {
   colegiadoId          String?   @map("colegiado_id") @db.VarChar(50)
   cip                  String?   @db.VarChar(50)
   dniHash              String?   @map("dni_hash") @db.VarChar(64)
-  estado               String    @default("OTP_PENDIENTE") @db.VarChar(30)
+  estado               String    @default("OTP_PENDIENTE") @db.VarChar(50)
   preguntasJson        String?   @map("preguntas_json") @db.NVarChar(MAX)
   preguntaActualIdx    Int       @default(0) @map("pregunta_actual_idx")
   recargasUsadas       Int       @default(0) @map("recargas_usadas")

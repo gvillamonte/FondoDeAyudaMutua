@@ -1767,9 +1767,6 @@ export default function ActualizarDatosPage() {
 
         <footer className="border-t border-slate-200 py-4 px-6 text-center text-xs text-slate-500 bg-white mt-auto shrink-0">
           <p className="font-semibold text-slate-700">Colegio de Ingenieros del Perú — Consejo Departamental Cusco</p>
-          <p className="mt-0.5 text-slate-400">
-            Derechos ARCO (Ley N.º 29733): {politicaPrivacidad?.canalArcoEmail || 'mesadepartes@cipcusco.org.pe'}
-          </p>
         </footer>
       </main>
 
@@ -1788,7 +1785,6 @@ export default function ActualizarDatosPage() {
               <p><strong>Finalidades opcionales:</strong> {politicaPrivacidad?.finalidadesOpcionales}</p>
               <p><strong>Plazo de conservación:</strong> {politicaPrivacidad?.plazoConservacion}</p>
               <p><strong>Decisiones automatizadas:</strong> {politicaPrivacidad?.infoDecisionesAutomatizadas}</p>
-              <p><strong>Canales ARCO gratuitos:</strong> {politicaPrivacidad?.canalArcoEmail} / {politicaPrivacidad?.canalArcoPresencial}</p>
             </div>
             <div className="px-6 py-3 bg-slate-50 border-t flex justify-end">
               <button type="button" onClick={() => setShowPoliticaModal(false)} className="px-5 py-2 text-xs font-bold text-white bg-[#8f0404]">Entendido</button>

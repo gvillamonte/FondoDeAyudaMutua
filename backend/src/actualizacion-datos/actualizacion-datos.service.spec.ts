@@ -273,7 +273,7 @@ describe('ActualizacionDatosService (CIP+DNI+CAPTCHA -> Correo OTP 5 min -> Preg
         colegiadoId: '101',
         cip: '123456',
         identificadorHash: 'hash-email',
-        estado: 'IDENTIFICADO_PENDIENTE_ENVIO_OTP',
+        estado: 'IDENTIFICADO',
         otpDestino: 'juan.perez@cipcusco.org.pe',
         otpEnviadoAt: null,
         expiresAt: new Date(Date.now() + 200_000),

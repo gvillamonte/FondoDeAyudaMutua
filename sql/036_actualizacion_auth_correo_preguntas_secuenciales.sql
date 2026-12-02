@@ -19,6 +19,7 @@ BEGIN
     ALTER TABLE actualizacion_sesiones ALTER COLUMN colegiado_id VARCHAR(50) NULL;
     ALTER TABLE actualizacion_sesiones ALTER COLUMN cip VARCHAR(50) NULL;
     ALTER TABLE actualizacion_sesiones ALTER COLUMN dni_hash VARCHAR(64) NULL;
+    ALTER TABLE actualizacion_sesiones ALTER COLUMN estado VARCHAR(50) NOT NULL;
 
     IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_actualizacion_sesiones_identificador' AND object_id = OBJECT_ID('actualizacion_sesiones'))
     BEGIN

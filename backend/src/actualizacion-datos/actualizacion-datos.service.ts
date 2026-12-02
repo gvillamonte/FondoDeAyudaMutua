@@ -845,7 +845,7 @@ export class ActualizacionDatosService {
     await this.prisma.actualizacionSesion.updateMany({
       where: {
         cip: cipStr,
-        estado: { in: ['IDENTIFICADO_PENDIENTE_ENVIO_OTP', 'AUTH_OTP_PENDIENTE'] },
+        estado: { in: ['IDENTIFICADO', 'AUTH_OTP_PENDIENTE'] },
       },
       data: { estado: 'EXPIRADA', otpHash: null },
     });
@@ -870,7 +870,7 @@ export class ActualizacionDatosService {
         colegiadoId: ficha.colegiadoId,
         cip: cipStr,
         dniHash: dniRealHash,
-        estado: 'IDENTIFICADO_PENDIENTE_ENVIO_OTP',
+        estado: 'IDENTIFICADO',
         otpDestino: correoVigente,
         otpIntentos: 0,
         expiresAt,
@@ -907,7 +907,7 @@ export class ActualizacionDatosService {
    */
   async enviarCodigoAuth(dto: EnviarCodigoAuthDto, ip: string, userAgent: string) {
     const sesion = await this.obtenerSesionActiva(dto.sessionToken, [
-      'IDENTIFICADO_PENDIENTE_ENVIO_OTP',
+      'IDENTIFICADO',
       'AUTH_OTP_PENDIENTE',
     ]);
 

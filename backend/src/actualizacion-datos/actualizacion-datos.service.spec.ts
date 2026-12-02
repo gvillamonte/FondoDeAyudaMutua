@@ -265,6 +265,33 @@ describe('ActualizacionDatosService (CIP+DNI+CAPTCHA -> Correo OTP 5 min -> Preg
       ).rejects.toThrow(ServiceUnavailableException);
     });
 
+    it('debe priorizar SIEMPRE el correo vigente de DBCIPCusco por encima de un registro histórico antiguo de APP_DB', async () => {
+      legacyServiceMock.getColegiadoByNumero.mockResolvedValue({
+        ...colegiadoBase,
+        EMAIL: 'nuevo.vigente@gmail.com',
+      });
+      prismaMock.colegiadoActualizacion.findFirst
+        .mockResolvedValueOnce(null) // sin pendiente de revisión
+        .mockResolvedValueOnce({
+          id: 'hist-viejo',
+          cip: '123456',
+          emailNuevo: 'correo.anterior.viejo@gmail.com',
+          estadoRevision: 'NO_REQUIERE',
+          estado: 'EMAIL_ENVIADO',
+          createdAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000), // hace 30 días
+        });
+
+      const res = await service.identificarColegiado(
+        { cip: '123456', dni: '45678912', captchaId: 'reto-ok', captchaCode: 'ABCDE' },
+        '127.0.0.1',
+        'jest',
+      );
+
+      expect(res.success).toBe(true);
+      expect(res.correoEnmascarado).toMatch(/^nu\*+e@gmail\.com$/);
+      expect(res.correoEnmascarado).not.toMatch(/^co/);
+    });
+
     it('debe enviar código OTP válido exactamente por 5 minutos al correo registrado en la sesión', async () => {
       const token = 'tok-ident';
       prismaMock.actualizacionSesion.findUnique.mockResolvedValue({

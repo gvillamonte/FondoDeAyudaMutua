@@ -582,6 +582,20 @@ export class ActualizacionDatosService {
     const tipoDocumento = tipoDocCod === '4' ? 'CE' : 'DNI';
     const tipoDocumentoNombre = tipoDocCod === '4' ? 'Cédula de Extranjería' : 'DNI';
 
+    // La fuente de verdad vigente es DBCIPCusco (donde se sincroniza toda actualización aplicada y
+    // donde también se registran cambios administrativos del padrón). El historial de APP_DB solo
+    // sirve como respaldo cuando algún campo viene vacío en DBCIPCusco, evitando mostrar correos viejos.
+    const pickVigente = (legacyVal: any, appFallback: any): string => {
+      const leg = String(legacyVal ?? '').trim();
+      if (leg !== '') return leg;
+      return String(appFallback ?? '').trim();
+    };
+
+    const estadoCivilLegacy = this.normalizarEstadoCivil(colegiado.ESTADO_CIVIL, colegiado.ESTADO_CIVIL_COD);
+    const estadoCivilApp = ultimaActualizacion?.estadoCivilNuevo
+      ? this.normalizarEstadoCivil(ultimaActualizacion.estadoCivilNuevo, null)
+      : '';
+
     return {
       colegiadoId: String(colegiado.COLEGIADO_ID),
       cip: cipStr,
@@ -612,18 +626,16 @@ export class ActualizacionDatosService {
         ? new Date(colegiado.FECHA_HABILITADO).toISOString().slice(0, 10)
         : null,
       fechaIngreso: colegiado.FECHA_INGRESO ? new Date(colegiado.FECHA_INGRESO).toISOString().slice(0, 10) : null,
-      email: ultimaActualizacion?.emailNuevo ?? colegiado.EMAIL ?? '',
-      celular: ultimaActualizacion?.celularNuevo ?? colegiado.TELEFONO ?? '',
-      fechaNacimiento: ultimaActualizacion?.fechaNacimientoNuevo ?? fechaNacimientoOriginal,
-      sexo: this.normalizarSexo(ultimaActualizacion?.sexoNuevo ?? colegiado.SEXO),
-      direccion: ultimaActualizacion?.direccionNuevo ?? colegiado.DIRECCION ?? '',
-      departamento: ultimaActualizacion?.departamentoNuevo ?? colegiado.DEPARTAMENTO ?? '',
-      provincia: ultimaActualizacion?.provinciaNuevo ?? colegiado.PROVINCIA ?? '',
-      distrito: ultimaActualizacion?.distritoNuevo ?? colegiado.DISTRITO ?? '',
-      referencia: ultimaActualizacion?.referenciaNuevo ?? colegiado.REFERENCIA ?? '',
-      estadoCivil: ultimaActualizacion?.estadoCivilNuevo
-        ? this.normalizarEstadoCivil(ultimaActualizacion.estadoCivilNuevo, null)
-        : this.normalizarEstadoCivil(colegiado.ESTADO_CIVIL, colegiado.ESTADO_CIVIL_COD),
+      email: pickVigente(colegiado.EMAIL, ultimaActualizacion?.emailNuevo),
+      celular: pickVigente(colegiado.TELEFONO, ultimaActualizacion?.celularNuevo),
+      fechaNacimiento: pickVigente(fechaNacimientoOriginal, ultimaActualizacion?.fechaNacimientoNuevo),
+      sexo: this.normalizarSexo(pickVigente(colegiado.SEXO, ultimaActualizacion?.sexoNuevo)),
+      direccion: pickVigente(colegiado.DIRECCION, ultimaActualizacion?.direccionNuevo),
+      departamento: pickVigente(colegiado.DEPARTAMENTO, ultimaActualizacion?.departamentoNuevo),
+      provincia: pickVigente(colegiado.PROVINCIA, ultimaActualizacion?.provinciaNuevo),
+      distrito: pickVigente(colegiado.DISTRITO, ultimaActualizacion?.distritoNuevo),
+      referencia: pickVigente(colegiado.REFERENCIA, ultimaActualizacion?.referenciaNuevo),
+      estadoCivil: estadoCivilLegacy || estadoCivilApp,
       estadoCivilCodigo: colegiado.ESTADO_CIVIL_COD ? String(colegiado.ESTADO_CIVIL_COD).trim() : '',
       tieneActualizacionPrevia: Boolean(ultimaActualizacion),
       ultimaActualizacionFecha: ultimaActualizacion?.createdAt || null,
@@ -1583,10 +1595,13 @@ export class ActualizacionDatosService {
       };
     }
 
-    // RUTA B: Cambio crítico de contacto (email o celular) -> exige OTP de 6 dígitos por correo
-    // Si tiene correo previo y tiene acceso -> al correo anterior. Si no tenía correo previo -> al correo nuevo.
+    // RUTA B: Cambio crítico de contacto (email o celular) -> exige OTP de 6 dígitos por correo.
+    // Como el colegiado ya validó su identidad mediante OTP en el correo registrado + preguntas privadas,
+    // si cambia el correo enviamos el OTP de confirmación al CORREO NUEVO (verificando su propiedad y
+    // evitando correos mal escritos), y tras confirmar se dispara alerta de seguridad al correo anterior.
     if (cambioEmail || cambioCelular) {
-      const otpDestino = tieneCorreoPrevio ? emailAnterior : norm.emailNuevo;
+      const enviadoACorreoAnterior = !cambioEmail && tieneCorreoPrevio;
+      const otpDestino = cambioEmail ? norm.emailNuevo : tieneCorreoPrevio ? emailAnterior : norm.emailNuevo;
       const codigoOtp = generarCodigoOtp();
       const otpHash = hashSeguro(`${sesion.id}:${codigoOtp}`, this.getHmacSecret());
       const otpExpiraEn = new Date(Date.now() + OTP_TTL_MS);
@@ -1602,7 +1617,7 @@ export class ActualizacionDatosService {
 
       if (!otpEnvio.sent) {
         throw new ServiceUnavailableException(
-          'No se pudo enviar el código de verificación (OTP) por correo electrónico. Por seguridad, no es posible aplicar cambios de contacto sin verificar el código. Intente más tarde o comuníquese con Mesa de Partes.',
+          'No se pudo enviar el código de verificación (OTP) por correo electrónico. Por seguridad, no es posible aplicar cambios de contacto sin verificar el código. Intente más tarde.',
         );
       }
 
@@ -1629,13 +1644,13 @@ export class ActualizacionDatosService {
         success: true,
         requiereOtp: true,
         requiereRevision: false,
-        enviadoACorreoAnterior: tieneCorreoPrevio,
+        enviadoACorreoAnterior,
         destinoEnmascarado: enmascararCorreo(otpDestino),
         expiraEnSegundos: OTP_TTL_MINUTOS * 60,
         simulado: otpEnvio.simulated,
-        message: tieneCorreoPrevio
-          ? `Hemos enviado un código de verificación de 6 dígitos a su correo registrado (${enmascararCorreo(otpDestino)}) para autorizar el cambio de datos de contacto.`
-          : `Hemos enviado un código de verificación de 6 dígitos a su correo (${enmascararCorreo(otpDestino)}) para confirmar su dirección de contacto.`,
+        message: cambioEmail
+          ? `Hemos enviado un código de verificación de 6 dígitos a su nuevo correo (${enmascararCorreo(otpDestino)}) para confirmar el cambio.`
+          : `Hemos enviado un código de verificación de 6 dígitos a su correo registrado (${enmascararCorreo(otpDestino)}) para autorizar el cambio de celular.`,
       };
     }
 

@@ -3,7 +3,9 @@
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import api from '@/lib/api';
+import { getCurrentUser, refreshCurrentUser } from '@/lib/auth';
 import { UsuarioAdmin, Rol } from '@/types';
+import { showConfirmMessage } from '@/components/common/ConfirmCenterMessage';
 
 interface PasswordValidation {
   hasMinLength: boolean;
@@ -68,6 +70,7 @@ export default function UsuariosPage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
+  const [modeManualPass, setModeManualPass] = useState(false);
 
   // Validación de contraseña en tiempo real
   const validatePassword = (pass: string, confirm: string): PasswordValidation => {
@@ -98,10 +101,11 @@ export default function UsuariosPage() {
     [newPassword, confirmNewPassword]
   );
 
-  const showToast = (msg: string, isError = false) => {
+  const showToast = (msg: string, isError = false, subtext?: string) => {
     if (isError) {
       setErrorMsg(msg);
       setSuccessMsg(null);
+      showConfirmMessage('error', msg, subtext);
     } else {
       setSuccessMsg(msg);
       setErrorMsg(null);
@@ -178,13 +182,33 @@ export default function UsuariosPage() {
     setSavingUser(true);
     try {
       if (editingUser) {
-        await api.put(`/usuarios/${editingUser.id}`, {
+        const res = await api.put(`/usuarios/${editingUser.id}`, {
           nombreCompleto: formNombreCompleto,
           email: formEmail,
           rol: formRol,
           activo: formActivo,
         });
-        showToast('Usuario actualizado correctamente');
+        const actualizado = res.data?.data || res.data;
+        if (actualizado && actualizado.id) {
+          setUsuarios((prev) =>
+            prev.map((u) =>
+              u.id === actualizado.id
+                ? {
+                    ...u,
+                    nombreCompleto: actualizado.nombreCompleto ?? formNombreCompleto,
+                    email: actualizado.email ?? formEmail,
+                    rol: actualizado.rol ?? formRol,
+                    activo: actualizado.activo ?? formActivo,
+                  }
+                : u,
+            ),
+          );
+        }
+        const currentUser = getCurrentUser();
+        if (currentUser && currentUser.id === editingUser.id) {
+          await refreshCurrentUser();
+        }
+        showToast('Usuario actualizado correctamente', false, `Datos de @${formUsername} guardados con éxito.`);
       } else {
         await api.post('/usuarios', {
           username: formUsername,
@@ -194,11 +218,10 @@ export default function UsuariosPage() {
           rol: formRol,
           activo: formActivo,
         });
-        showToast('Usuario creado con clave temporal 123456');
+        showToast('Usuario creado con clave temporal 123456', false, `Usuario @${formUsername} registrado.`);
       }
       setShowUserModal(false);
-      fetchUsuarios();
-      fetchRoles();
+      await Promise.all([fetchUsuarios(), fetchRoles()]);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('auth-updated'));
       }
@@ -214,10 +237,37 @@ export default function UsuariosPage() {
   const handleToggleUserStatus = async (user: UsuarioAdmin) => {
     try {
       await api.patch(`/usuarios/${user.id}/estado`);
-      showToast(`Usuario ${user.activo ? 'desactivado' : 'activado'} correctamente`);
+      showToast(
+        `Usuario ${user.activo ? 'desactivado' : 'activado'} correctamente`,
+        false,
+        `La cuenta de @${user.username} ahora está ${user.activo ? 'inactiva' : 'activa'}.`
+      );
       fetchUsuarios();
     } catch (err: any) {
       showToast(err.response?.data?.message || 'Error al cambiar estado', true);
+    }
+  };
+
+  // Restablecer contraseña rápido a 123456
+  const handleResetPasswordToDefault = async (user?: UsuarioAdmin) => {
+    const targetUser = user || selectedUserForPass;
+    if (!targetUser) return;
+    setSavingPassword(true);
+    try {
+      const res = await api.post(`/usuarios/${targetUser.id}/reset-password`);
+      showToast(
+        res.data?.message || `Contraseña de @${targetUser.username.toUpperCase()} restablecida a 123456`,
+        false,
+        'Se le solicitará cambiarla obligatoriamente en su próximo inicio de sesión.'
+      );
+      setShowPasswordModal(false);
+      setNewPassword('');
+      setConfirmNewPassword('');
+    } catch (err: any) {
+      const msg = err.response?.data?.message;
+      showToast(Array.isArray(msg) ? msg.join(', ') : msg || 'Error al restablecer contraseña', true);
+    } finally {
+      setSavingPassword(false);
     }
   };
 
@@ -234,7 +284,7 @@ export default function UsuariosPage() {
       await api.patch(`/usuarios/${selectedUserForPass.id}/password`, {
         password: newPassword,
       });
-      showToast(`Contraseña actualizada para '${selectedUserForPass.username}'`);
+      showToast(`Contraseña actualizada para '${selectedUserForPass.username}'`, false, 'La contraseña fue cambiada con éxito.');
       setShowPasswordModal(false);
       setNewPassword('');
       setConfirmNewPassword('');
@@ -251,7 +301,7 @@ export default function UsuariosPage() {
     if (!userToDelete) return;
     try {
       const res = await api.delete(`/usuarios/${userToDelete.id}`);
-      showToast(res.data.message || 'Operación completada');
+      showToast(res.data.message || 'Operación completada', false, `Usuario @${userToDelete.username} eliminado.`);
       setShowDeleteUserModal(false);
       setUserToDelete(null);
       fetchUsuarios();
@@ -453,7 +503,7 @@ export default function UsuariosPage() {
                         <td className="px-6 py-4">
                           <div>
                             <span className="font-semibold text-[#1E293B]">{u.nombreCompleto}</span>
-                            <span className="block text-xs text-[#64748B]">@{u.username}</span>
+                            <span className="block text-xs font-mono text-[#64748B]">@{u.username.toUpperCase()}</span>
                           </div>
                         </td>
                         <td className="px-6 py-4 text-[#64748B]">{u.email}</td>
@@ -575,7 +625,9 @@ export default function UsuariosPage() {
                 {editingUser ? `Editar Usuario: @${editingUser.username}` : 'Registrar Nuevo Usuario'}
               </h2>
               <button
-                onClick={() => setShowUserModal(false)}
+                onClick={() => {
+                  setShowUserModal(false);
+                }}
                 className="text-[#64748B] hover:text-[#1E293B] text-xl font-bold"
               >
                 &times;
@@ -606,10 +658,10 @@ export default function UsuariosPage() {
                     type="text"
                     required
                     disabled={!!editingUser}
-                    placeholder="Nombre de usuario"
+                    placeholder="NOMBRE DE USUARIO"
                     value={formUsername}
-                    onChange={(e) => setFormUsername(e.target.value.toLowerCase().trim())}
-                    className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#1E293B] disabled:bg-gray-100 disabled:text-gray-500 focus:outline-none focus:border-[#8f0404]"
+                    onChange={(e) => setFormUsername(e.target.value.toUpperCase().trim())}
+                    className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#1E293B] disabled:bg-gray-100 disabled:text-gray-500 font-mono uppercase focus:outline-none focus:border-[#8f0404]"
                   />
                 </div>
 
@@ -683,7 +735,9 @@ export default function UsuariosPage() {
               <div className="pt-4 border-t border-[#E2E8F0] flex items-center justify-end gap-3">
                 <button
                   type="button"
-                  onClick={() => setShowUserModal(false)}
+                  onClick={() => {
+                    setShowUserModal(false);
+                  }}
                   className="px-4 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#64748B] hover:bg-[#F8FAFC]"
                 >
                   Cancelar
@@ -701,97 +755,154 @@ export default function UsuariosPage() {
         </div>
       )}
 
-      {/* MODAL: CAMBIAR CONTRASEÑA */}
+      {/* MODAL: CAMBIAR / RESETEAR CONTRASEÑA */}
       {showPasswordModal && selectedUserForPass && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-lg border border-[#E2E8F0] shadow-xl w-full max-w-md">
+          <div className="bg-white rounded-lg border border-[#E2E8F0] shadow-xl w-full max-w-lg overflow-hidden">
             <div className="px-6 py-4 border-b border-[#E2E8F0] flex items-center justify-between bg-[#F8FAFC]">
-              <h2 className="text-base font-bold text-[#1E293B]">
-                Restablecer Contraseña: @{selectedUserForPass.username}
-              </h2>
+              <div>
+                <h2 className="text-base font-bold text-[#1E293B]">
+                  Restablecer Contraseña: @{selectedUserForPass.username.toUpperCase()}
+                </h2>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  {selectedUserForPass.nombreCompleto} ({selectedUserForPass.rol})
+                </p>
+              </div>
               <button
-                onClick={() => setShowPasswordModal(false)}
+                onClick={() => {
+                  setShowPasswordModal(false);
+                }}
                 className="text-[#64748B] hover:text-[#1E293B] text-xl font-bold"
               >
                 &times;
               </button>
             </div>
 
-            <form onSubmit={handleSavePassword} className="p-6 space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-[#1E293B] uppercase tracking-wider mb-1">
-                  Nueva Contraseña *
-                </label>
-                <input
-                  type="password"
-                  required
-                  placeholder="Ingrese nueva contraseña segura"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#1E293B] focus:outline-none focus:border-[#8f0404]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#1E293B] uppercase tracking-wider mb-1">
-                  Confirmar Nueva Contraseña *
-                </label>
-                <input
-                  type="password"
-                  required
-                  placeholder="Repita la nueva contraseña"
-                  value={confirmNewPassword}
-                  onChange={(e) => setConfirmNewPassword(e.target.value)}
-                  className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#1E293B] focus:outline-none focus:border-[#8f0404]"
-                />
-              </div>
-
-              {/* Indicadores de Seguridad */}
-              <div className="bg-[#F8FAFC] border border-[#E2E8F0] p-3 rounded-md text-xs space-y-1.5">
-                <p className="font-semibold text-[#1E293B] mb-1">Requisitos obligatorios de aceptación:</p>
-                <div className="grid grid-cols-1 gap-1">
-                  <div className={`flex items-center gap-1.5 ${resetPassValidation.hasMinLength ? 'text-[#16A34A] font-medium' : 'text-[#64748B]'}`}>
-                    <span>{resetPassValidation.hasMinLength ? '✓' : '○'}</span>
-                    <span>Mínimo 8 caracteres</span>
-                  </div>
-                  <div className={`flex items-center gap-1.5 ${resetPassValidation.hasLetter ? 'text-[#16A34A] font-medium' : 'text-[#64748B]'}`}>
-                    <span>{resetPassValidation.hasLetter ? '✓' : '○'}</span>
-                    <span>Al menos una letra (a-z, A-Z)</span>
-                  </div>
-                  <div className={`flex items-center gap-1.5 ${resetPassValidation.hasNumber ? 'text-[#16A34A] font-medium' : 'text-[#64748B]'}`}>
-                    <span>{resetPassValidation.hasNumber ? '✓' : '○'}</span>
-                    <span>Al menos un número (0-9)</span>
-                  </div>
-                  <div className={`flex items-center gap-1.5 ${resetPassValidation.hasSymbol ? 'text-[#16A34A] font-medium' : 'text-[#64748B]'}`}>
-                    <span>{resetPassValidation.hasSymbol ? '✓' : '○'}</span>
-                    <span>Al menos un símbolo especial (!@#$%^&*...)</span>
+            <div className="p-6 space-y-4">
+              {/* Opción Rápida Institucional: Reset a 123456 */}
+              <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 space-y-3">
+                <div className="flex items-start gap-3">
+                  <span className="text-2xl leading-none">🔑</span>
+                  <div className="flex-1">
+                    <h3 className="text-sm font-bold text-amber-900">
+                      Restablecer a Clave Temporal: <span className="font-mono bg-white px-2 py-0.5 rounded border border-amber-300 text-[#8f0404] font-black">123456</span>
+                    </h3>
+                    <p className="text-xs text-amber-800 mt-1 leading-relaxed">
+                      Se asignará la clave temporal por defecto <strong>123456</strong> y el sistema <strong>obligará al usuario a cambiarla</strong> por una contraseña personal inmediatamente en su próximo inicio de sesión.
+                    </p>
                   </div>
                 </div>
-                {confirmNewPassword && (
-                  <div className={`pt-1 border-t border-[#E2E8F0] flex items-center gap-1.5 ${resetPassValidation.matchesConfirm ? 'text-[#16A34A] font-medium' : 'text-[#DC2626] font-medium'}`}>
-                    <span>{resetPassValidation.matchesConfirm ? '✓' : '✕'}</span>
-                    <span>{resetPassValidation.matchesConfirm ? 'Las contraseñas coinciden' : 'Las contraseñas no coinciden'}</span>
-                  </div>
-                )}
+
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="button"
+                    disabled={savingPassword}
+                    onClick={() => handleResetPasswordToDefault()}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#8f0404] hover:bg-[#730202] text-white rounded-md text-sm font-bold transition-colors shadow-sm disabled:opacity-50"
+                  >
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                    </svg>
+                    {savingPassword ? 'Restableciendo...' : 'Restablecer a 123456 (Cambio Obligatorio)'}
+                  </button>
+                </div>
               </div>
 
-              <div className="pt-4 border-t border-[#E2E8F0] flex items-center justify-end gap-3">
+              {/* Opción Manual Alternativa */}
+              <div className="pt-2 border-t border-[#E2E8F0]">
                 <button
                   type="button"
-                  onClick={() => setShowPasswordModal(false)}
-                  className="px-4 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#64748B] hover:bg-[#F8FAFC]"
+                  onClick={() => setModeManualPass(!modeManualPass)}
+                  className="text-xs text-[#64748B] hover:text-[#1E293B] font-medium flex items-center justify-between w-full py-1.5 px-2 rounded hover:bg-[#F8FAFC]"
                 >
-                  Cancelar
+                  <span>¿Desea ingresar una contraseña personalizada manualmente?</span>
+                  <span className="text-sm font-bold text-[#8f0404]">{modeManualPass ? 'Ocultar ▲' : 'Configurar Manualmente ▼'}</span>
                 </button>
-                <button
-                  type="submit"
-                  disabled={savingPassword || !resetPassValidation.isValid}
-                  className="px-5 py-2 bg-[#8f0404] text-white rounded-md text-sm font-medium hover:bg-[#730202] disabled:opacity-50 transition-colors shadow-sm"
-                >
-                  {savingPassword ? 'Actualizando...' : 'Guardar Contraseña'}
-                </button>
+
+                {modeManualPass && (
+                  <form onSubmit={handleSavePassword} className="mt-3 space-y-3 p-3 bg-[#F8FAFC] border border-[#E2E8F0] rounded-md">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#1E293B] uppercase tracking-wider mb-1">
+                        Nueva Contraseña Personalizada *
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        placeholder="Ingrese contraseña segura"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#1E293B] focus:outline-none focus:border-[#8f0404]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-[#1E293B] uppercase tracking-wider mb-1">
+                        Confirmar Nueva Contraseña *
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        placeholder="Repita la nueva contraseña"
+                        value={confirmNewPassword}
+                        onChange={(e) => setConfirmNewPassword(e.target.value)}
+                        className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#1E293B] focus:outline-none focus:border-[#8f0404]"
+                      />
+                    </div>
+
+                    {/* Indicadores de Seguridad */}
+                    <div className="bg-white border border-[#E2E8F0] p-2.5 rounded text-xs space-y-1">
+                      <p className="font-semibold text-[#1E293B]">Requisitos obligatorios:</p>
+                      <div className="grid grid-cols-2 gap-1 text-[11px]">
+                        <div className={`flex items-center gap-1 ${resetPassValidation.hasMinLength ? 'text-[#16A34A] font-medium' : 'text-[#64748B]'}`}>
+                          <span>{resetPassValidation.hasMinLength ? '✓' : '○'}</span>
+                          <span>Mín. 8 caracteres</span>
+                        </div>
+                        <div className={`flex items-center gap-1 ${resetPassValidation.hasLetter ? 'text-[#16A34A] font-medium' : 'text-[#64748B]'}`}>
+                          <span>{resetPassValidation.hasLetter ? '✓' : '○'}</span>
+                          <span>Al menos una letra</span>
+                        </div>
+                        <div className={`flex items-center gap-1 ${resetPassValidation.hasNumber ? 'text-[#16A34A] font-medium' : 'text-[#64748B]'}`}>
+                          <span>{resetPassValidation.hasNumber ? '✓' : '○'}</span>
+                          <span>Al menos un número</span>
+                        </div>
+                        <div className={`flex items-center gap-1 ${resetPassValidation.hasSymbol ? 'text-[#16A34A] font-medium' : 'text-[#64748B]'}`}>
+                          <span>{resetPassValidation.hasSymbol ? '✓' : '○'}</span>
+                          <span>Símbolo especial</span>
+                        </div>
+                      </div>
+                      {confirmNewPassword && (
+                        <div className={`pt-1 border-t border-[#E2E8F0] flex items-center gap-1.5 ${resetPassValidation.matchesConfirm ? 'text-[#16A34A] font-medium' : 'text-[#DC2626] font-medium'}`}>
+                          <span>{resetPassValidation.matchesConfirm ? '✓' : '✕'}</span>
+                          <span>{resetPassValidation.matchesConfirm ? 'Las contraseñas coinciden' : 'Las contraseñas no coinciden'}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-2 flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={savingPassword || !resetPassValidation.isValid}
+                        className="px-4 py-2 bg-slate-800 text-white rounded-md text-xs font-semibold hover:bg-slate-900 disabled:opacity-50 transition-colors shadow-sm"
+                      >
+                        {savingPassword ? 'Guardando...' : 'Asignar Contraseña Personalizada'}
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
-            </form>
+            </div>
+
+            <div className="px-6 py-3 bg-[#F8FAFC] border-t border-[#E2E8F0] flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPasswordModal(false);
+                }}
+                className="px-4 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#64748B] hover:bg-white"
+              >
+                Cerrar
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -814,7 +925,9 @@ export default function UsuariosPage() {
             </p>
             <div className="pt-2 flex justify-end gap-3">
               <button
-                onClick={() => setShowDeleteUserModal(false)}
+                onClick={() => {
+                  setShowDeleteUserModal(false);
+                }}
                 className="px-4 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#64748B] hover:bg-[#F8FAFC]"
               >
                 Cancelar

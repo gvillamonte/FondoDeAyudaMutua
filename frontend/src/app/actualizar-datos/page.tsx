@@ -814,6 +814,29 @@ export default function ActualizarDatosPage() {
       }
 
       const dataGuardada = payload?.data || payload;
+      if (!payload?.requiereRevision && dataGuardada) {
+        const emailConfirmado = String(dataGuardada.email || email).trim().toLowerCase();
+        setEmail(emailConfirmado);
+        setColegiado((prev) =>
+          prev
+            ? {
+                ...prev,
+                email: emailConfirmado,
+                celular: dataGuardada.celular || prev.celular,
+                fechaNacimiento: dataGuardada.fechaNacimiento || prev.fechaNacimiento,
+                sexo: dataGuardada.sexo || prev.sexo,
+                direccion: dataGuardada.direccion ?? prev.direccion,
+                departamento: dataGuardada.departamento ?? prev.departamento,
+                provincia: dataGuardada.provincia ?? prev.provincia,
+                distrito: dataGuardada.distrito ?? prev.distrito,
+                referencia: dataGuardada.referencia ?? prev.referencia,
+                estadoCivil: dataGuardada.estadoCivil ?? prev.estadoCivil,
+              }
+            : prev,
+        );
+        setCorreoRegistradoEnmascarado('');
+        setEmailAnteriorEnmascarado('');
+      }
       setResumenExito({
         ...dataGuardada,
         requiereRevision: Boolean(payload?.requiereRevision),
@@ -859,6 +882,30 @@ export default function ActualizarDatosPage() {
       });
       const payload = res.data;
       const dataGuardada = payload?.data || payload;
+      if (dataGuardada) {
+        const emailConfirmado = String(dataGuardada.email || email).trim().toLowerCase();
+        setEmail(emailConfirmado);
+        setColegiado((prev) =>
+          prev
+            ? {
+                ...prev,
+                email: emailConfirmado,
+                celular: dataGuardada.celular || prev.celular,
+                fechaNacimiento: dataGuardada.fechaNacimiento || prev.fechaNacimiento,
+                sexo: dataGuardada.sexo || prev.sexo,
+                direccion: dataGuardada.direccion ?? prev.direccion,
+                departamento: dataGuardada.departamento ?? prev.departamento,
+                provincia: dataGuardada.provincia ?? prev.provincia,
+                distrito: dataGuardada.distrito ?? prev.distrito,
+                referencia: dataGuardada.referencia ?? prev.referencia,
+                estadoCivil: dataGuardada.estadoCivil ?? prev.estadoCivil,
+              }
+            : prev,
+        );
+        setCorreoRegistradoEnmascarado('');
+        setEmailAnteriorEnmascarado('');
+        setOtpDestinoEnmascarado('');
+      }
       setResumenExito({
         ...dataGuardada,
         requiereRevision: false,

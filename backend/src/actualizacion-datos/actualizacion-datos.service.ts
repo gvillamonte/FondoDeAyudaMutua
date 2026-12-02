@@ -830,14 +830,14 @@ export class ActualizacionDatosService {
     }
 
     const ficha = this.construirFichaColegiado(colegiado, ultimaAct);
-    const politica = await this.obtenerPoliticaPrivacidadActiva();
     const correoVigente = String(ficha.email || '').trim().toLowerCase();
 
     if (!correoVigente || !correoVigente.includes('@')) {
       throw new BadRequestException({
         statusCode: 400,
         codigoError: 'SIN_CORREO_REGISTRADO',
-        message: `Su ficha colegial no cuenta con un correo electrónico válido registrado para enviar el código de verificación. Solicite el registro de su correo en Mesa de Partes o escribiendo a ${politica.canalArcoEmail}.`,
+        message:
+          'Su ficha colegial no cuenta con un correo electrónico válido registrado para enviar el código de verificación. Solicite el registro escribiendo a sistemas@cipcusco.org.pe / asistsistemas@cipcusco.org.pe o al WhatsApp +51 989 142 651.',
       });
     }
 

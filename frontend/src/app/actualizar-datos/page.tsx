@@ -1221,9 +1221,28 @@ export default function ActualizarDatosPage() {
                     {enviandoCodigoAuth ? 'Enviando código de 5 minutos...' : 'Enviar Código de Verificación a este Correo →'}
                   </button>
 
-                  <div className="p-3 bg-amber-50 border border-amber-200 text-xs text-amber-950 leading-relaxed">
-                    <strong>¿Ya no tiene acceso a este correo?</strong> Por seguridad, solicite la actualización presencial o virtual de su correo en Mesa de Partes escribiendo a{' '}
-                    <span className="font-mono font-semibold">{politicaPrivacidad?.canalArcoEmail || 'mesadepartes@cipcusco.org.pe'}</span>.
+                  <div className="p-3.5 bg-amber-50 border border-amber-200 text-xs text-amber-950 leading-relaxed space-y-2">
+                    <p>
+                      <strong>¿Ya no tiene acceso a este correo?</strong> Por seguridad, solicite la actualización de su correo comunicándose a{' '}
+                      <a href="mailto:sistemas@cipcusco.org.pe" className="font-mono font-semibold text-[#8f0404] underline">
+                        sistemas@cipcusco.org.pe
+                      </a>{' '}
+                      /{' '}
+                      <a href="mailto:asistsistemas@cipcusco.org.pe" className="font-mono font-semibold text-[#8f0404] underline">
+                        asistsistemas@cipcusco.org.pe
+                      </a>{' '}
+                      o escribiéndonos directamente por WhatsApp:
+                    </p>
+                    <div>
+                      <a
+                        href="https://wa.me/51989142651?text=Hola%2C%20necesito%20ayuda%20para%20actualizar%20mi%20correo%20registrado%20en%20el%20Portal%20de%20Actualizaci%C3%B3n%20de%20Datos%20del%20CIP%20Cusco."
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 px-3.5 py-2 bg-[#16A34A] hover:bg-[#15803D] text-white font-bold text-xs"
+                      >
+                        <span>WhatsApp Soporte: +51 989 142 651</span>
+                      </a>
+                    </div>
                   </div>
                 </div>
               </div>

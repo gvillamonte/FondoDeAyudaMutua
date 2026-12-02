@@ -1169,8 +1169,8 @@ export default function ActualizarDatosPage() {
 
                   <button
                     type="submit"
-                    disabled={identificando || cipIngreso.length < 3 || dniIngreso.length !== 8 || !captchaInput.trim()}
-                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] disabled:opacity-50 text-sm cursor-pointer"
+                    disabled={identificando}
+                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] disabled:opacity-50 disabled:cursor-not-allowed text-sm cursor-pointer"
                   >
                     {identificando ? 'Verificando identidad en servidor...' : 'Verificar Identidad y Continuar →'}
                   </button>
@@ -1303,10 +1303,14 @@ export default function ActualizarDatosPage() {
 
                   <button
                     type="submit"
-                    disabled={validandoCodigoAuth || codigoAuth.length !== 6 || segundosCodigoAuth <= 0}
-                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] disabled:opacity-50 text-sm cursor-pointer"
+                    disabled={validandoCodigoAuth || enviandoCodigoAuth}
+                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] disabled:opacity-50 disabled:cursor-not-allowed text-sm cursor-pointer"
                   >
-                    {validandoCodigoAuth ? 'Validando código...' : 'Validar Código y Pasar a Preguntas →'}
+                    {enviandoCodigoAuth
+                      ? 'Reenviando código...'
+                      : validandoCodigoAuth
+                      ? 'Validando código...'
+                      : 'Validar Código y Pasar a Preguntas →'}
                   </button>
 
                   <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2 text-xs">
@@ -1383,8 +1387,8 @@ export default function ActualizarDatosPage() {
 
                   <button
                     type="submit"
-                    disabled={enviandoPregunta || !respuestaSeleccionada}
-                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] disabled:opacity-50 text-sm cursor-pointer"
+                    disabled={enviandoPregunta}
+                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] disabled:opacity-50 disabled:cursor-not-allowed text-sm cursor-pointer"
                   >
                     {enviandoPregunta
                       ? 'Validando en servidor...'
@@ -1765,10 +1769,14 @@ export default function ActualizarDatosPage() {
                   />
                   <button
                     type="submit"
-                    disabled={confirmandoOtpCambio || codigoOtpCambio.length !== 6}
-                    className="w-full py-3 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] disabled:opacity-50 text-sm"
+                    disabled={confirmandoOtpCambio || reenviandoOtpCambio}
+                    className="w-full py-3 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] disabled:opacity-50 disabled:cursor-not-allowed text-sm cursor-pointer"
                   >
-                    {confirmandoOtpCambio ? 'Confirmando...' : 'Confirmar y Guardar Cambios'}
+                    {reenviandoOtpCambio
+                      ? 'Reenviando código...'
+                      : confirmandoOtpCambio
+                      ? 'Confirmando...'
+                      : 'Confirmar y Guardar Cambios'}
                   </button>
                   <div className="flex justify-between text-xs pt-2 border-t">
                     <button type="button" disabled={otpCooldownReenvio > 0 || reenviandoOtpCambio} onClick={handleReenviarOtpCambio} className="text-[#8f0404] font-bold underline disabled:opacity-40">

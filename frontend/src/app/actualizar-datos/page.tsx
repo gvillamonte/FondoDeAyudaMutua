@@ -394,6 +394,43 @@ export default function ActualizarDatosPage() {
     return emailAct !== emailOrig || celAct !== celOrig;
   }, [colegiado, email, codigoPaisCelular, celular]);
 
+  const estadoProcesamiento = useMemo(() => {
+    if (identificando) {
+      return { activo: true, titulo: 'Procesando...', detalle: 'Verificando su identidad en el servidor.' };
+    }
+    if (enviandoCodigoAuth) {
+      return {
+        activo: true,
+        titulo: 'Procesando...',
+        detalle: 'Enviando código de verificación de 6 dígitos a su correo registrado.',
+      };
+    }
+    if (validandoCodigoAuth) {
+      return { activo: true, titulo: 'Procesando...', detalle: 'Validando el código de verificación ingresado.' };
+    }
+    if (enviandoPregunta) {
+      return { activo: true, titulo: 'Procesando...', detalle: 'Validando su respuesta de seguridad en el servidor.' };
+    }
+    if (guardando) {
+      return { activo: true, titulo: 'Procesando...', detalle: 'Guardando y verificando la actualización de sus datos.' };
+    }
+    if (confirmandoOtpCambio) {
+      return { activo: true, titulo: 'Procesando...', detalle: 'Confirmando el código OTP y aplicando sus cambios.' };
+    }
+    if (reenviandoOtpCambio) {
+      return { activo: true, titulo: 'Procesando...', detalle: 'Reenviando un nuevo código OTP a su correo.' };
+    }
+    return { activo: false, titulo: '', detalle: '' };
+  }, [
+    identificando,
+    enviandoCodigoAuth,
+    validandoCodigoAuth,
+    enviandoPregunta,
+    guardando,
+    confirmandoOtpCambio,
+    reenviandoOtpCambio,
+  ]);
+
   const formatearTiempo = (seg: number) => {
     const m = Math.floor(seg / 60);
     const s = seg % 60;
@@ -405,6 +442,7 @@ export default function ActualizarDatosPage() {
   // ============================================================================
   const handleIdentificar = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (estadoProcesamiento.activo) return;
     setErrorIngreso('');
     setErrorCaptcha('');
 
@@ -468,7 +506,11 @@ export default function ActualizarDatosPage() {
   // PASO 2: ENVIAR CÓDIGO OTP DE 5 MINUTOS AL CORREO REGISTRADO
   // ============================================================================
   const handleEnviarCodigoAuth = async () => {
-    if (!sessionToken || enviandoCodigoAuth) return;
+    if (!sessionToken || estadoProcesamiento.activo) return;
+    if (paso === 'CODIGO_CORREO' && cooldownEnvioAuth > 0) {
+      setErrorCodigoAuth(`Por seguridad, espere ${cooldownEnvioAuth} segundos antes de reenviar un nuevo código.`);
+      return;
+    }
     setErrorEnvioCodigo('');
     setErrorCodigoAuth('');
     setEnviandoCodigoAuth(true);
@@ -514,6 +556,7 @@ export default function ActualizarDatosPage() {
   // ============================================================================
   const handleValidarCodigoCorreo = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (estadoProcesamiento.activo) return;
     setErrorCodigoAuth('');
     if (segundosCodigoAuth <= 0) {
       setErrorCodigoAuth('El código de 5 minutos ha expirado. Vuelva al paso 1 para solicitar uno nuevo.');
@@ -557,6 +600,7 @@ export default function ActualizarDatosPage() {
   // ============================================================================
   const handleResponderPregunta = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (estadoProcesamiento.activo) return;
     setErrorPregunta('');
     if (!respuestaSeleccionada) {
       setErrorPregunta('Seleccione una opción para continuar.');
@@ -732,7 +776,7 @@ export default function ActualizarDatosPage() {
   };
 
   const handleConfirmarGuardar = async () => {
-    if (!colegiado || !sessionToken) return;
+    if (!colegiado || !sessionToken || estadoProcesamiento.activo) return;
     setGuardando(true);
     setErrorGuardar('');
     const celularCompleto = `${codigoPaisCelular} ${celular.trim()}`.trim();
@@ -800,6 +844,7 @@ export default function ActualizarDatosPage() {
   // ============================================================================
   const handleConfirmarOtpCambio = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (estadoProcesamiento.activo) return;
     setErrorOtpCambio('');
     if (!/^\d{6}$/.test(codigoOtpCambio.trim())) {
       setErrorOtpCambio('Ingrese el código numérico de 6 dígitos.');
@@ -838,7 +883,11 @@ export default function ActualizarDatosPage() {
   };
 
   const handleReenviarOtpCambio = async () => {
-    if (otpCooldownReenvio > 0 || !sessionToken) return;
+    if (!sessionToken || estadoProcesamiento.activo) return;
+    if (otpCooldownReenvio > 0) {
+      setErrorOtpCambio(`Por seguridad, espere ${otpCooldownReenvio} segundos antes de reenviar un nuevo código.`);
+      return;
+    }
     setReenviandoOtpCambio(true);
     setErrorOtpCambio('');
     try {
@@ -1169,10 +1218,10 @@ export default function ActualizarDatosPage() {
 
                   <button
                     type="submit"
-                    disabled={identificando}
-                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] disabled:opacity-50 disabled:cursor-not-allowed text-sm cursor-pointer"
+                    aria-busy={identificando}
+                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] focus:outline-none focus:ring-2 focus:ring-[#8f0404] focus:ring-offset-2 text-sm cursor-pointer transition-colors"
                   >
-                    {identificando ? 'Verificando identidad en servidor...' : 'Verificar Identidad y Continuar →'}
+                    Verificar Identidad y Continuar →
                   </button>
                 </form>
               </div>
@@ -1215,10 +1264,10 @@ export default function ActualizarDatosPage() {
                   <button
                     type="button"
                     onClick={handleEnviarCodigoAuth}
-                    disabled={enviandoCodigoAuth}
-                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] disabled:opacity-50 text-sm cursor-pointer"
+                    aria-busy={enviandoCodigoAuth}
+                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] focus:outline-none focus:ring-2 focus:ring-[#8f0404] focus:ring-offset-2 text-sm cursor-pointer transition-colors"
                   >
-                    {enviandoCodigoAuth ? 'Enviando código de 5 minutos...' : 'Enviar Código de Verificación a este Correo →'}
+                    Enviar Código de Verificación a este Correo →
                   </button>
 
                   <div className="p-3.5 bg-amber-50 border border-amber-200 text-xs text-amber-950 leading-relaxed space-y-2">
@@ -1303,24 +1352,20 @@ export default function ActualizarDatosPage() {
 
                   <button
                     type="submit"
-                    disabled={validandoCodigoAuth || enviandoCodigoAuth}
-                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] disabled:opacity-50 disabled:cursor-not-allowed text-sm cursor-pointer"
+                    aria-busy={validandoCodigoAuth || enviandoCodigoAuth}
+                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] focus:outline-none focus:ring-2 focus:ring-[#8f0404] focus:ring-offset-2 text-sm cursor-pointer transition-colors"
                   >
-                    {enviandoCodigoAuth
-                      ? 'Reenviando código...'
-                      : validandoCodigoAuth
-                      ? 'Validando código...'
-                      : 'Validar Código y Pasar a Preguntas →'}
+                    Validar Código y Pasar a Preguntas →
                   </button>
 
                   <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2 text-xs">
                     <button
                       type="button"
                       onClick={handleEnviarCodigoAuth}
-                      disabled={enviandoCodigoAuth || cooldownEnvioAuth > 0}
-                      className="font-semibold text-[#8f0404] underline disabled:text-slate-400 disabled:no-underline"
+                      aria-busy={enviandoCodigoAuth}
+                      className="font-bold text-[#8f0404] hover:text-[#730202] underline cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#8f0404] focus:ring-offset-1"
                     >
-                      {cooldownEnvioAuth > 0 ? `Reenviar en ${cooldownEnvioAuth}s` : 'Reenviar código'}
+                      {cooldownEnvioAuth > 0 ? `Reenviar código (${cooldownEnvioAuth}s)` : 'Reenviar código'}
                     </button>
                     <button
                       type="button"
@@ -1387,12 +1432,10 @@ export default function ActualizarDatosPage() {
 
                   <button
                     type="submit"
-                    disabled={enviandoPregunta}
-                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] disabled:opacity-50 disabled:cursor-not-allowed text-sm cursor-pointer"
+                    aria-busy={enviandoPregunta}
+                    className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] focus:outline-none focus:ring-2 focus:ring-[#8f0404] focus:ring-offset-2 text-sm cursor-pointer transition-colors"
                   >
-                    {enviandoPregunta
-                      ? 'Validando en servidor...'
-                      : preguntaActualNum < totalPreguntas
+                    {preguntaActualNum < totalPreguntas
                       ? 'Confirmar y Siguiente Pregunta →'
                       : 'Confirmar y Acceder al Formulario →'}
                   </button>
@@ -1769,18 +1812,19 @@ export default function ActualizarDatosPage() {
                   />
                   <button
                     type="submit"
-                    disabled={confirmandoOtpCambio || reenviandoOtpCambio}
-                    className="w-full py-3 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] disabled:opacity-50 disabled:cursor-not-allowed text-sm cursor-pointer"
+                    aria-busy={confirmandoOtpCambio || reenviandoOtpCambio}
+                    className="w-full py-3 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] focus:outline-none focus:ring-2 focus:ring-[#8f0404] focus:ring-offset-2 text-sm cursor-pointer transition-colors"
                   >
-                    {reenviandoOtpCambio
-                      ? 'Reenviando código...'
-                      : confirmandoOtpCambio
-                      ? 'Confirmando...'
-                      : 'Confirmar y Guardar Cambios'}
+                    Confirmar y Guardar Cambios
                   </button>
                   <div className="flex justify-between text-xs pt-2 border-t">
-                    <button type="button" disabled={otpCooldownReenvio > 0 || reenviandoOtpCambio} onClick={handleReenviarOtpCambio} className="text-[#8f0404] font-bold underline disabled:opacity-40">
-                      {otpCooldownReenvio > 0 ? `Reenviar en ${otpCooldownReenvio}s` : 'Reenviar código'}
+                    <button
+                      type="button"
+                      onClick={handleReenviarOtpCambio}
+                      aria-busy={reenviandoOtpCambio}
+                      className="text-[#8f0404] hover:text-[#730202] font-bold underline cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#8f0404] focus:ring-offset-1"
+                    >
+                      {otpCooldownReenvio > 0 ? `Reenviar código (${otpCooldownReenvio}s)` : 'Reenviar código'}
                     </button>
                     <button type="button" onClick={() => handleReiniciar()} className="text-slate-600">
                       Cancelar
@@ -1834,9 +1878,22 @@ export default function ActualizarDatosPage() {
               {errorGuardar && <div className="p-3 bg-red-50 border border-red-200 text-red-700 font-semibold">✕ {errorGuardar}</div>}
             </div>
             <div className="px-6 py-4 bg-slate-50 border-t flex justify-end gap-2">
-              <button type="button" disabled={guardando} onClick={() => setShowConfirmModal(false)} className="px-4 py-2 text-xs border bg-white">Volver</button>
-              <button type="button" disabled={guardando} onClick={handleConfirmarGuardar} className="px-5 py-2 text-xs font-bold text-white bg-emerald-700 disabled:opacity-50">
-                {guardando ? 'Procesando...' : 'Confirmar y Enviar'}
+              <button
+                type="button"
+                onClick={() => {
+                  if (!guardando) setShowConfirmModal(false);
+                }}
+                className="px-4 py-2 text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 cursor-pointer"
+              >
+                Volver
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmarGuardar}
+                aria-busy={guardando}
+                className="px-5 py-2 text-xs font-bold text-white bg-[#16A34A] hover:bg-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#16A34A] focus:ring-offset-2 cursor-pointer transition-colors"
+              >
+                Confirmar y Enviar
               </button>
             </div>
           </div>
@@ -1878,10 +1935,43 @@ export default function ActualizarDatosPage() {
             </div>
             <div className="p-6 text-xs space-y-4">
               <p>El tiempo límite de seguridad ha expirado. Debe iniciar nuevamente desde el Paso 1.</p>
-              <button type="button" onClick={() => handleReiniciar()} className="w-full py-2.5 text-white font-bold bg-[#ac0505]">
+              <button type="button" onClick={() => handleReiniciar()} className="w-full py-2.5 text-white font-bold bg-[#ac0505] hover:bg-[#8f0404] cursor-pointer">
                 Volver al Inicio
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* OVERLAY CENTRAL DE PROCESAMIENTO (BLOQUEA INTERACCIÓN Y CLICS REPETIDOS) */}
+      {estadoProcesamiento.activo && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-live="assertive"
+          aria-busy="true"
+          aria-labelledby="procesando-titulo"
+          aria-describedby="procesando-detalle"
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-4"
+        >
+          <div className="w-full max-w-sm bg-white border border-slate-300 shadow-2xl p-6 sm:p-7 text-center space-y-4">
+            <div className="flex justify-center">
+              <div
+                aria-hidden="true"
+                className="w-12 h-12 rounded-full border-4 border-slate-200 border-t-[#8f0404] animate-spin"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <h3 id="procesando-titulo" className="text-base sm:text-lg font-bold text-[#1E293B]">
+                {estadoProcesamiento.titulo}
+              </h3>
+              <p id="procesando-detalle" className="text-xs sm:text-sm text-[#475569] leading-relaxed">
+                {estadoProcesamiento.detalle}
+              </p>
+            </div>
+            <p className="text-[11px] font-medium text-[#64748B] pt-2 border-t border-slate-200">
+              Por favor, espere un momento sin cerrar esta ventana.
+            </p>
           </div>
         </div>
       )}

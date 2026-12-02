@@ -178,10 +178,16 @@ export default function LoginPage() {
               <input
                 type="text"
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="w-full px-4 py-2.5 rounded-lg border text-sm transition-colors duration-200 focus:outline-none focus:ring-2 focus:border-transparent"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setUsername(val.includes('@') ? val : val.toUpperCase());
+                }}
+                className="w-full px-4 py-2.5 rounded-lg border text-sm transition-colors duration-200 focus:outline-none focus:ring-2 focus:border-transparent font-medium"
                 style={{ borderColor: '#E2E8F0', color: '#1E293B' }}
                 placeholder="Ingrese su usuario o correo"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck="false"
                 required
               />
             </div>
@@ -281,7 +287,7 @@ export default function LoginPage() {
                   ¿Eres Colegiado del CIP?
                 </h3>
                 <p className="text-xs mt-0.5 text-amber-900/80">
-                  Ingresa tu CIP y DNI para consultar tu estado de habilidad y actualizar tus datos personales.
+                  Identifícate con tu CIP y DNI, valida el código enviado a tu correo y responde tus preguntas privadas para actualizar tus datos.
                 </p>
                 <Link
                   href="/actualizar-datos"

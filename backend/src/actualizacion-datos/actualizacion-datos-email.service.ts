@@ -6,6 +6,16 @@ import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActualizarEmailConfigDto } from './dto/actualizacion-datos-email-config.dto';
 
+export function escapeHtml(value: string | null | undefined): string {
+  if (value === null || value === undefined) return '';
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export interface DatosActualizadosEmailParams {
   cip: string;
   dni: string;
@@ -105,6 +115,12 @@ export class ActualizacionDatosEmailService {
     const secure = this.configService.get<string>('SMTP_SECURE', 'false') === 'true' || port === 465;
     const user = this.configService.get<string>('SMTP_USER');
     const pass = this.configService.get<string>('SMTP_PASS');
+    const isProd = this.configService.get<string>('NODE_ENV') === 'production';
+    const tlsRejectEnv = this.configService.get<string>('SMTP_TLS_REJECT_UNAUTHORIZED');
+    const rejectUnauthorized =
+      tlsRejectEnv !== undefined && tlsRejectEnv !== ''
+        ? tlsRejectEnv.toLowerCase() !== 'false'
+        : isProd;
 
     if (host && user && pass) {
       this.transporter = nodemailer.createTransport({
@@ -113,15 +129,19 @@ export class ActualizacionDatosEmailService {
         secure,
         auth: { user, pass },
         tls: {
-          rejectUnauthorized: false,
+          rejectUnauthorized,
         },
       });
-      this.logger.log(`Servicio SMTP configurado para host: ${host}:${port}`);
+      this.logger.log(`Servicio SMTP configurado para host: ${host}:${port} (TLS estricto: ${rejectUnauthorized})`);
     } else {
       this.logger.warn(
         'Variables SMTP_HOST, SMTP_USER o SMTP_PASS no configuradas. Los correos se registrarán en modo simulación.',
       );
     }
+  }
+
+  isSmtpConfigured(): boolean {
+    return this.transporter !== null;
   }
 
   /**
@@ -439,8 +459,31 @@ export class ActualizacionDatosEmailService {
 
     const logoRes = await this.resolverLogo(config, paraVistaPreviaWeb);
 
-    // Mapeo de variables
-    const variables: Record<string, string> = {
+    const safeCip = escapeHtml(cip);
+    const safeDni = escapeHtml(dni);
+    const safeNombres = escapeHtml(nombres);
+    const safeEmail = escapeHtml(email);
+    const safeCelular = escapeHtml(celular);
+    const safeFechaNacimiento = escapeHtml(fechaNacimiento || 'No especificada');
+    const safeSexoTexto = escapeHtml(sexoTexto);
+    const safeEstadoCivil = escapeHtml(estadoCivil || 'No especificado');
+    const safeDepartamento = escapeHtml(departamento || 'No especificado');
+    const safeProvincia = escapeHtml(provincia || 'No especificada');
+    const safeDistrito = escapeHtml(distrito || 'No especificado');
+    const safeDireccion = escapeHtml(direccion || 'No especificada');
+    const safeReferencia = escapeHtml(referencia || 'No especificada');
+    const safeIdOperacion = escapeHtml(idOperacion);
+    const safeFechaIngresoTxt = escapeHtml(fechaIngresoTxt);
+    const safeFechaUltimoPagoTxt = escapeHtml(fechaUltimoPagoTxt);
+    const safeFechaFormateada = escapeHtml(fechaFormateada);
+    const safeTituloInst = escapeHtml(config.tituloInstitucional);
+    const safeSubtituloInst = escapeHtml(config.subtituloInstitucional);
+    const safeMensajeBienvenida = escapeHtml(config.mensajeBienvenida);
+    const safeAvisoSeguridad = escapeHtml(config.avisoSeguridad);
+    const safePiePagina = escapeHtml(config.piePagina).replace(/\n/g, '<br>');
+
+    // Mapeo de variables para asunto (texto plano) y HTML (escapado)
+    const variablesTexto: Record<string, string> = {
       '{{cip}}': cip || '',
       '{{dni}}': dni || '',
       '{{nombres}}': nombres || '',
@@ -458,32 +501,53 @@ export class ActualizacionDatosEmailService {
       '{{referencia}}': referencia || 'No especificada',
       '{{fechaRegistro}}': fechaFormateada,
       '{{idOperacion}}': idOperacion || '',
-      '{{logoHtml}}': logoRes.html,
-      '{{logoSrc}}': logoRes.srcParaHtml || '',
-      '{{tituloInstitucional}}': config.tituloInstitucional,
-      '{{subtituloInstitucional}}': config.subtituloInstitucional,
-      '{{mensajeBienvenida}}': config.mensajeBienvenida,
-      '{{avisoSeguridad}}': config.avisoSeguridad,
-      '{{piePagina}}': config.piePagina.replace(/\n/g, '<br>'),
-      '{{colorPrimario}}': config.colorPrimario,
-      '{{colorSecundario}}': config.colorSecundario,
-      '{{colorFondo}}': config.colorFondo,
-      '{{colorTexto}}': config.colorTexto,
-      '{{colorBorde}}': config.colorBorde,
-      '{{colorAlertaBg}}': config.colorAlertaBg,
-      '{{colorAlertaTexto}}': config.colorAlertaTexto,
     };
 
-    // Reemplazo en Asunto
+    const variablesHtml: Record<string, string> = {
+      '{{cip}}': safeCip,
+      '{{dni}}': safeDni,
+      '{{nombres}}': safeNombres,
+      '{{email}}': safeEmail,
+      '{{celular}}': safeCelular,
+      '{{fechaIngreso}}': safeFechaIngresoTxt,
+      '{{fechaUltimoPago}}': safeFechaUltimoPagoTxt,
+      '{{fechaNacimiento}}': safeFechaNacimiento,
+      '{{sexo}}': safeSexoTexto,
+      '{{estadoCivil}}': safeEstadoCivil,
+      '{{departamento}}': safeDepartamento,
+      '{{provincia}}': safeProvincia,
+      '{{distrito}}': safeDistrito,
+      '{{direccion}}': safeDireccion,
+      '{{referencia}}': safeReferencia,
+      '{{fechaRegistro}}': safeFechaFormateada,
+      '{{idOperacion}}': safeIdOperacion,
+      '{{logoHtml}}': logoRes.html,
+      '{{logoSrc}}': logoRes.srcParaHtml || '',
+      '{{tituloInstitucional}}': safeTituloInst,
+      '{{subtituloInstitucional}}': safeSubtituloInst,
+      '{{mensajeBienvenida}}': safeMensajeBienvenida,
+      '{{avisoSeguridad}}': safeAvisoSeguridad,
+      '{{piePagina}}': safePiePagina,
+      '{{colorPrimario}}': escapeHtml(config.colorPrimario),
+      '{{colorSecundario}}': escapeHtml(config.colorSecundario),
+      '{{colorFondo}}': escapeHtml(config.colorFondo),
+      '{{colorTexto}}': escapeHtml(config.colorTexto),
+      '{{colorBorde}}': escapeHtml(config.colorBorde),
+      '{{colorAlertaBg}}': escapeHtml(config.colorAlertaBg),
+      '{{colorAlertaTexto}}': escapeHtml(config.colorAlertaTexto),
+    };
+
+    // Reemplazo en Asunto (limpiando saltos de línea contra header injection)
     let subject = config.asunto || CONFIG_EMAIL_DEFAULT.asunto;
-    for (const [k, v] of Object.entries(variables)) {
+    for (const [k, v] of Object.entries(variablesTexto)) {
       subject = subject.split(k).join(v);
     }
+    subject = subject.replace(/[\r\n]+/g, ' ').trim();
 
     // Modo 1: Código HTML Personalizado
     if (config.usarCodigoPersonalizado && config.codigoHtmlPersonalizado?.trim()) {
       let customHtml = config.codigoHtmlPersonalizado;
-      for (const [k, v] of Object.entries(variables)) {
+      for (const [k, v] of Object.entries(variablesHtml)) {
         customHtml = customHtml.split(k).join(v);
       }
       return {
@@ -493,7 +557,7 @@ export class ActualizacionDatosEmailService {
       };
     }
 
-    // Modo 2: Plantilla Estructurada Corporativa
+    // Modo 2: Plantilla Estructurada Corporativa (con variables escapadas contra inyección HTML)
     const defaultTemplate = `
 <!DOCTYPE html>
 <html lang="es">
@@ -502,25 +566,25 @@ export class ActualizacionDatosEmailService {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Constancia de Actualización de Datos</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: ${config.colorFondo}; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: ${config.colorTexto};">
-  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: ${config.colorFondo}; padding: 30px 15px;">
+<body style="margin: 0; padding: 0; background-color: ${escapeHtml(config.colorFondo)}; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: ${escapeHtml(config.colorTexto)};">
+  <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: ${escapeHtml(config.colorFondo)}; padding: 30px 15px;">
     <tr>
       <td align="center">
         <!-- Contenedor Principal -->
-        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 620px; background-color: #FFFFFF; border: 1px solid ${config.colorBorde}; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 620px; background-color: #FFFFFF; border: 1px solid ${escapeHtml(config.colorBorde)}; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
           
           <!-- Encabezado Institucional -->
           <tr>
-            <td style="background-color: ${config.colorPrimario}; padding: 28px 30px; text-align: center;">
+            <td style="background-color: ${escapeHtml(config.colorPrimario)}; padding: 28px 30px; text-align: center;">
               <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%">
                 <tr>
                   <td align="center">
                     ${logoRes.html}
                     <h1 style="color: #FFFFFF; margin: 0; font-size: 20px; font-weight: 700; line-height: 1.3; letter-spacing: 0.5px;">
-                      ${config.tituloInstitucional}
+                      ${safeTituloInst}
                     </h1>
                     <p style="color: #F8FAFC; opacity: 0.92; margin: 5px 0 0 0; font-size: 13px;">
-                      ${config.subtituloInstitucional}
+                      ${safeSubtituloInst}
                     </p>
                   </td>
                 </tr>
@@ -540,33 +604,33 @@ export class ActualizacionDatosEmailService {
           <!-- Cuerpo del Mensaje -->
           <tr>
             <td style="padding: 30px;">
-              <p style="font-size: 15px; margin: 0 0 16px 0; line-height: 1.5; color: ${config.colorTexto};">
-                Estimado(a) Ing. <strong>${nombres}</strong>,
+              <p style="font-size: 15px; margin: 0 0 16px 0; line-height: 1.5; color: ${escapeHtml(config.colorTexto)};">
+                Estimado(a) Ing. <strong>${safeNombres}</strong>,
               </p>
               <p style="font-size: 13px; margin: 0 0 24px 0; line-height: 1.6; color: #64748B;">
-                ${config.mensajeBienvenida}
+                ${safeMensajeBienvenida}
               </p>
 
               <!-- Tabla de Datos -->
               <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="border-collapse: collapse; margin-bottom: 24px; font-size: 13px;">
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; width: 38%; background-color: ${config.colorFondo};">N° de CIP</td>
-                  <td style="padding: 10px 12px; color: ${config.colorPrimario}; font-weight: bold; font-family: monospace; font-size: 14px;">${cip}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; width: 38%; background-color: ${escapeHtml(config.colorFondo)};">N° de CIP</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorPrimario)}; font-weight: bold; font-family: monospace; font-size: 14px;">${safeCip}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">DNI</td>
-                  <td style="padding: 10px 12px; color: ${config.colorTexto}; font-weight: bold; font-family: monospace;">${dni}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">DNI</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorTexto)}; font-weight: bold; font-family: monospace;">${safeDni}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Colegiado</td>
-                  <td style="padding: 10px 12px; color: ${config.colorTexto}; font-weight: 600;">${nombres}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Colegiado</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorTexto)}; font-weight: 600;">${safeNombres}</td>
                 </tr>
                 ${
                   fechaIngresoTxt !== 'No especificada'
                     ? `
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Fecha de Colegiatura</td>
-                  <td style="padding: 10px 12px; color: ${config.colorTexto}; font-weight: 600;">${fechaIngresoTxt}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Fecha de Colegiatura</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorTexto)}; font-weight: 600;">${safeFechaIngresoTxt}</td>
                 </tr>`
                     : ''
                 }
@@ -574,73 +638,73 @@ export class ActualizacionDatosEmailService {
                   fechaUltimoPagoTxt !== 'No registrado'
                     ? `
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Fecha Último Pago</td>
-                  <td style="padding: 10px 12px; color: ${config.colorTexto}; font-weight: 600;">${fechaUltimoPagoTxt}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Fecha Último Pago</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorTexto)}; font-weight: 600;">${safeFechaUltimoPagoTxt}</td>
                 </tr>`
                     : ''
                 }
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Correo Electrónico</td>
-                  <td style="padding: 10px 12px; color: ${config.colorPrimario}; font-weight: 600;">${email}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Correo Electrónico</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorPrimario)}; font-weight: 600;">${safeEmail}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Número Celular</td>
-                  <td style="padding: 10px 12px; color: #15803D; font-weight: bold; font-family: monospace;">${celular}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Número Celular</td>
+                  <td style="padding: 10px 12px; color: #15803D; font-weight: bold; font-family: monospace;">${safeCelular}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Fecha de Nacimiento</td>
-                  <td style="padding: 10px 12px; color: ${config.colorTexto};">${fechaNacimiento || 'No especificada'}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Fecha de Nacimiento</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorTexto)};">${safeFechaNacimiento}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Sexo</td>
-                  <td style="padding: 10px 12px; color: ${config.colorTexto};">${sexoTexto}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Sexo</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorTexto)};">${safeSexoTexto}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Estado Civil</td>
-                  <td style="padding: 10px 12px; color: ${config.colorTexto}; font-weight: 600;">${estadoCivil || 'No especificado'}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Estado Civil</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorTexto)}; font-weight: 600;">${safeEstadoCivil}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Departamento</td>
-                  <td style="padding: 10px 12px; color: ${config.colorTexto};">${departamento || 'No especificado'}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Departamento</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorTexto)};">${safeDepartamento}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Provincia</td>
-                  <td style="padding: 10px 12px; color: ${config.colorTexto};">${provincia || 'No especificada'}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Provincia</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorTexto)};">${safeProvincia}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Distrito</td>
-                  <td style="padding: 10px 12px; color: ${config.colorTexto};">${distrito || 'No especificado'}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Distrito</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorTexto)};">${safeDistrito}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Dirección Domiciliaria</td>
-                  <td style="padding: 10px 12px; color: ${config.colorTexto};">${direccion || 'No especificada'}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Dirección Domiciliaria</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorTexto)};">${safeDireccion}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #F1F5F9;">
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Referencia de Dirección</td>
-                  <td style="padding: 10px 12px; color: ${config.colorTexto};">${referencia || 'No especificada'}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Referencia de Dirección</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorTexto)};">${safeReferencia}</td>
                 </tr>
                 <tr>
-                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${config.colorFondo};">Fecha y Hora de Registro</td>
-                  <td style="padding: 10px 12px; color: ${config.colorTexto};">${fechaFormateada}</td>
+                  <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Fecha y Hora de Registro</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorTexto)};">${safeFechaFormateada}</td>
                 </tr>
               </table>
 
               <!-- Nota de Seguridad -->
-              <div style="background-color: ${config.colorAlertaBg}; border-left: 4px solid ${config.colorPrimario}; padding: 12px 16px; border-radius: 4px; font-size: 12px; color: ${config.colorAlertaTexto}; line-height: 1.5;">
-                ${config.avisoSeguridad}
+              <div style="background-color: ${escapeHtml(config.colorAlertaBg)}; border-left: 4px solid ${escapeHtml(config.colorPrimario)}; padding: 12px 16px; border-radius: 4px; font-size: 12px; color: ${escapeHtml(config.colorAlertaTexto)}; line-height: 1.5;">
+                ${safeAvisoSeguridad}
               </div>
 
               <!-- Código de Operación -->
               <p style="margin: 20px 0 0 0; font-size: 11px; color: #94A3B8; text-align: center;">
-                Código de Operación: <span style="font-family: monospace;">${idOperacion}</span>
+                Código de Operación: <span style="font-family: monospace;">${safeIdOperacion}</span>
               </p>
             </td>
           </tr>
 
           <!-- Footer Institucional -->
           <tr>
-            <td style="background-color: ${config.colorFondo}; border-top: 1px solid ${config.colorBorde}; padding: 20px 30px; text-align: center; font-size: 11px; color: #94A3B8; line-height: 1.5;">
-              ${config.piePagina.replace(/\n/g, '<br>')}
+            <td style="background-color: ${escapeHtml(config.colorFondo)}; border-top: 1px solid ${escapeHtml(config.colorBorde)}; padding: 20px 30px; text-align: center; font-size: 11px; color: #94A3B8; line-height: 1.5;">
+              ${safePiePagina}
             </td>
           </tr>
 
@@ -818,5 +882,261 @@ export class ActualizacionDatosEmailService {
       );
       return false;
     }
+  }
+
+  private resolveFromAddress(config: ActualizacionEmailConfig): string {
+    return config.correoRemitente && config.nombreRemitente
+      ? `"${config.nombreRemitente}" <${config.correoRemitente}>`
+      : this.configService.get<string>('SMTP_FROM') ||
+          `"${config.nombreRemitente}" <notificaciones@cipcusco.org.pe>`;
+  }
+
+  /**
+   * Envía un código OTP temporal de 6 dígitos para confirmar cambios críticos de contacto.
+   */
+  async enviarCodigoOtp(params: {
+    cip: string;
+    nombres: string;
+    destino: string;
+    codigoOtp: string;
+    expiraMinutos: number;
+    canalArcoEmail?: string;
+  }): Promise<{ sent: boolean; simulated: boolean; error?: string }> {
+    const config = await this.obtenerConfiguracion();
+    const safeNombres = escapeHtml(params.nombres);
+    const safeCip = escapeHtml(params.cip);
+    const safeOtp = escapeHtml(params.codigoOtp);
+    const safeArco = escapeHtml(params.canalArcoEmail || 'mesadepartes@cipcusco.org.pe');
+
+    const subject = `Código de Verificación (${params.codigoOtp}) - Actualización de Datos CIP ${params.cip}`.replace(/[\r\n]+/g, ' ');
+    const html = `
+<!DOCTYPE html>
+<html lang="es">
+<body style="margin:0;padding:24px;background:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1E293B;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;">
+    <tr>
+      <td style="background:#8f0404;color:#FFFFFF;padding:20px 24px;text-align:center;">
+        <h2 style="margin:0;font-size:18px;">COLEGIO DE INGENIEROS DEL PERÚ — CD CUSCO</h2>
+        <p style="margin:4px 0 0;font-size:12px;opacity:0.9;">Verificación de Seguridad (Código OTP)</p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px;font-size:14px;line-height:1.6;">
+        <p style="margin:0 0 12px;">Estimado(a) Ing. <strong>${safeNombres}</strong> (CIP: <strong>${safeCip}</strong>),</p>
+        <p style="margin:0 0 16px;">Para autorizar la modificación de sus datos de contacto en el padrón institucional, ingrese el siguiente código de verificación de un solo uso:</p>
+        <div style="text-align:center;margin:20px 0;padding:16px;background:#FEF2F2;border:2px dashed #8f0404;">
+          <span style="font-family:monospace;font-size:30px;font-weight:900;letter-spacing:8px;color:#8f0404;">${safeOtp}</span>
+        </div>
+        <p style="margin:0 0 12px;font-size:12px;color:#475569;">Este código expira en <strong>${params.expiraMinutos} minutos</strong> y admite un máximo de 3 intentos.</p>
+        <div style="background:#FFFBEB;border-left:4px solid #D97706;padding:12px;font-size:12px;color:#78350F;">
+          <strong>¿No solicitó este cambio?</strong> No comparta este código con nadie y comuníquese de inmediato con el CIP CD Cusco (${safeArco}).
+        </div>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+    const mailOptions = {
+      from: this.resolveFromAddress(config),
+      to: params.destino,
+      subject,
+      html,
+      text: `Estimado(a) Ing. ${params.nombres} (CIP ${params.cip}), su código de verificación OTP es: ${params.codigoOtp}. Expira en ${params.expiraMinutos} minutos. Si no solicitó este cambio, comuníquese con ${params.canalArcoEmail || 'mesadepartes@cipcusco.org.pe'}.`,
+    };
+
+    if (this.transporter) {
+      try {
+        await this.transporter.sendMail(mailOptions);
+        this.logger.log(`✓ Código OTP enviado a ${params.destino} para CIP ${params.cip}`);
+        return { sent: true, simulated: false };
+      } catch (err: any) {
+        this.logger.error(`Error al enviar OTP a ${params.destino}: ${err.message}`);
+        return { sent: false, simulated: false, error: err.message };
+      }
+    }
+
+    const isProd = this.configService.get<string>('NODE_ENV') === 'production';
+    if (!isProd) {
+      this.logger.warn(
+        `[SIMULACIÓN LOCAL OTP] CIP ${params.cip} | Destino: ${params.destino} | Código OTP: ${params.codigoOtp}`,
+      );
+      return { sent: true, simulated: true };
+    }
+
+    this.logger.error(`SMTP no configurado en producción: imposible enviar OTP a ${params.destino}`);
+    return { sent: false, simulated: false, error: 'Servicio SMTP no configurado en producción' };
+  }
+
+  /**
+   * Envía una alerta de seguridad al correo ANTERIOR cuando cambian datos críticos o se solicita revisión sin acceso.
+   */
+  async enviarAlertaCorreoAnterior(params: {
+    cip: string;
+    nombres: string;
+    correoAnterior: string;
+    correoNuevo?: string | null;
+    celularNuevo?: string | null;
+    motivo: string;
+    fechaRegistro: Date | string;
+    idOperacion: string;
+    canalArcoEmail?: string;
+  }): Promise<boolean> {
+    if (!params.correoAnterior || !params.correoAnterior.includes('@')) return false;
+    const config = await this.obtenerConfiguracion();
+    const safeNombres = escapeHtml(params.nombres);
+    const safeCip = escapeHtml(params.cip);
+    const safeCorreoNuevo = escapeHtml(params.correoNuevo || 'Sin cambio');
+    const safeCelularNuevo = escapeHtml(params.celularNuevo || 'Sin cambio');
+    const safeMotivo = escapeHtml(params.motivo);
+    const safeId = escapeHtml(params.idOperacion);
+    const safeArco = escapeHtml(params.canalArcoEmail || 'mesadepartes@cipcusco.org.pe');
+    const fechaStr = escapeHtml(
+      new Date(params.fechaRegistro).toLocaleString('es-PE', { timeZone: 'America/Lima' }),
+    );
+
+    const subject = `Alerta de Seguridad: Solicitud de Cambio de Datos - CIP ${params.cip}`.replace(/[\r\n]+/g, ' ');
+    const html = `
+<!DOCTYPE html>
+<html lang="es">
+<body style="margin:0;padding:24px;background:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1E293B;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;">
+    <tr>
+      <td style="background:#8f0404;color:#FFFFFF;padding:20px 24px;text-align:center;">
+        <h2 style="margin:0;font-size:17px;">ALERTA DE SEGURIDAD — CIP CD CUSCO</h2>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px;font-size:13px;line-height:1.6;">
+        <p>Estimado(a) Ing. <strong>${safeNombres}</strong> (CIP: <strong>${safeCip}</strong>),</p>
+        <p>Le informamos que el <strong>${fechaStr}</strong> se registró la siguiente operación vinculada a su expediente colegial:</p>
+        <div style="background:#FEF2F2;border:1px solid #FECACA;padding:12px 16px;margin:14px 0;">
+          <p style="margin:0 0 6px;"><strong>Tipo de evento:</strong> ${safeMotivo}</p>
+          <p style="margin:0 0 6px;"><strong>Nuevo correo consignado:</strong> ${safeCorreoNuevo}</p>
+          <p style="margin:0 0 6px;"><strong>Nuevo celular consignado:</strong> ${safeCelularNuevo}</p>
+          <p style="margin:0;"><strong>Código de operación:</strong> <span style="font-family:monospace;">${safeId}</span></p>
+        </div>
+        <p style="color:#991B1B;font-weight:600;">Si usted NO realizó ni autorizó esta operación, comuníquese de inmediato con el Consejo Departamental Cusco al correo ${safeArco} o en Mesa de Partes (derechos de Rectificación/Oposición - Ley N.º 29733).</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+    const mailOptions = {
+      from: this.resolveFromAddress(config),
+      to: params.correoAnterior,
+      subject,
+      html,
+      text: `ALERTA DE SEGURIDAD CIP CD CUSCO: El ${fechaStr} se registró (${params.motivo}) para CIP ${params.cip}. Nuevo correo: ${params.correoNuevo || '-'}. Si usted no autorizó esto, escriba de inmediato a ${params.canalArcoEmail || 'mesadepartes@cipcusco.org.pe'}.`,
+    };
+
+    if (this.transporter) {
+      try {
+        await this.transporter.sendMail(mailOptions);
+        this.logger.log(`✓ Alerta de seguridad enviada al correo anterior ${params.correoAnterior} (CIP ${params.cip})`);
+        return true;
+      } catch (err: any) {
+        this.logger.error(`Error al enviar alerta al correo anterior ${params.correoAnterior}: ${err.message}`);
+        return false;
+      }
+    }
+
+    this.logger.log(`[SIMULACIÓN ALERTA CORREO ANTERIOR] Para: ${params.correoAnterior} | CIP: ${params.cip} | Motivo: ${params.motivo}`);
+    return false;
+  }
+
+  /**
+   * Notifica al colegiado el registro o resolución (PENDIENTE / APROBADA / RECHAZADA) de una solicitud en revisión manual.
+   */
+  async enviarNotificacionRevision(params: {
+    cip: string;
+    nombres: string;
+    destino: string;
+    estado: 'PENDIENTE' | 'APROBADA' | 'RECHAZADA';
+    motivo: string;
+    observacion?: string | null;
+    idOperacion: string;
+    canalArcoEmail?: string;
+  }): Promise<boolean> {
+    if (!params.destino || !params.destino.includes('@')) return false;
+    const config = await this.obtenerConfiguracion();
+    const safeNombres = escapeHtml(params.nombres);
+    const safeCip = escapeHtml(params.cip);
+    const safeMotivo = escapeHtml(params.motivo);
+    const safeObs = escapeHtml(params.observacion || '');
+    const safeId = escapeHtml(params.idOperacion);
+    const safeArco = escapeHtml(params.canalArcoEmail || 'mesadepartes@cipcusco.org.pe');
+
+    const tituloEstado =
+      params.estado === 'APROBADA'
+        ? 'Solicitud de Actualización APROBADA'
+        : params.estado === 'RECHAZADA'
+        ? 'Solicitud de Actualización OBSERVADA / RECHAZADA'
+        : 'Solicitud de Actualización Recibida (En Revisión Administrativa)';
+
+    const colorBanner =
+      params.estado === 'APROBADA' ? '#166534' : params.estado === 'RECHAZADA' ? '#991B1B' : '#92400E';
+    const bgBanner =
+      params.estado === 'APROBADA' ? '#F0FDF4' : params.estado === 'RECHAZADA' ? '#FEF2F2' : '#FFFBEB';
+
+    const subject = `${tituloEstado} - CIP ${params.cip}`.replace(/[\r\n]+/g, ' ');
+    const html = `
+<!DOCTYPE html>
+<html lang="es">
+<body style="margin:0;padding:24px;background:#F8FAFC;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1E293B;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;">
+    <tr>
+      <td style="background:#8f0404;color:#FFFFFF;padding:20px 24px;text-align:center;">
+        <h2 style="margin:0;font-size:17px;">COLEGIO DE INGENIEROS DEL PERÚ — CD CUSCO</h2>
+      </td>
+    </tr>
+    <tr>
+      <td style="background:${bgBanner};color:${colorBanner};padding:12px 24px;text-align:center;font-weight:700;font-size:13px;">
+        ${escapeHtml(tituloEstado)}
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px;font-size:13px;line-height:1.6;">
+        <p>Estimado(a) Ing. <strong>${safeNombres}</strong> (CIP: <strong>${safeCip}</strong>),</p>
+        <p>${
+          params.estado === 'PENDIENTE'
+            ? 'Su solicitud de actualización de datos ha sido registrada y derivada a <strong>revisión administrativa</strong> antes de aplicarse en el padrón oficial, por motivos de seguridad y validación de identidad.'
+            : params.estado === 'APROBADA'
+            ? 'Le confirmamos que su solicitud de actualización de datos ha sido <strong>aprobada y aplicada</strong> en el padrón institucional del CIP Cusco.'
+            : 'Le informamos que su solicitud de actualización de datos <strong>no pudo ser aprobada</strong> tras la verificación administrativa.'
+        }</p>
+        <div style="background:#F8FAFC;border:1px solid #E2E8F0;padding:12px 16px;margin:14px 0;">
+          <p style="margin:0 0 6px;"><strong>Motivo de revisión:</strong> ${safeMotivo}</p>
+          ${safeObs ? `<p style="margin:0 0 6px;"><strong>Observación administrativa:</strong> ${safeObs}</p>` : ''}
+          <p style="margin:0;"><strong>Código de operación:</strong> <span style="font-family:monospace;">${safeId}</span></p>
+        </div>
+        <p style="font-size:12px;color:#64748B;">Para consultas o ejercicio gratuito de sus derechos ARCO (Ley N.º 29733), escríbanos a <strong>${safeArco}</strong>.</p>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+    const mailOptions = {
+      from: this.resolveFromAddress(config),
+      to: params.destino,
+      subject,
+      html,
+      text: `${tituloEstado} (CIP ${params.cip}). Motivo: ${params.motivo}. ${params.observacion ? `Observación: ${params.observacion}. ` : ''}Código: ${params.idOperacion}.`,
+    };
+
+    if (this.transporter) {
+      try {
+        await this.transporter.sendMail(mailOptions);
+        return true;
+      } catch (err: any) {
+        this.logger.error(`Error al enviar notificación de revisión a ${params.destino}: ${err.message}`);
+        return false;
+      }
+    }
+
+    this.logger.log(`[SIMULACIÓN REVISIÓN EMAIL] Estado: ${params.estado} | Para: ${params.destino} | CIP: ${params.cip}`);
+    return false;
   }
 }

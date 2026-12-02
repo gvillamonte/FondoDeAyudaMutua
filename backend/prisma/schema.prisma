@@ -599,42 +599,153 @@ model FamDuplicadoDocumento {
 // ============= ACTUALIZACIÓN DE DATOS DE COLEGIADOS =============
 
 model ColegiadoActualizacion {
-  id                      String   @id @default(uuid()) @db.NVarChar(36)
-  colegiadoId             String   @map("colegiado_id") @db.VarChar(50)
-  cip                     String   @db.VarChar(50)
-  dni                     String   @db.VarChar(20)
-  nombres                 String   @db.NVarChar(200)
-  emailAnterior           String?  @map("email_anterior") @db.VarChar(255)
-  emailNuevo              String?  @map("email_nuevo") @db.VarChar(255)
-  celularAnterior         String?  @map("celular_anterior") @db.VarChar(50)
-  celularNuevo            String?  @map("celular_nuevo") @db.VarChar(50)
-  fechaNacimientoAnterior String?  @map("fecha_nacimiento_anterior") @db.VarChar(50)
-  fechaNacimientoNuevo    String?  @map("fecha_nacimiento_nuevo") @db.VarChar(50)
-  sexoAnterior            String?  @map("sexo_anterior") @db.VarChar(20)
-  sexoNuevo               String?  @map("sexo_nuevo") @db.VarChar(20)
-  direccionAnterior       String?  @map("direccion_anterior") @db.NVarChar(300)
-  direccionNuevo          String?  @map("direccion_nuevo") @db.NVarChar(300)
-  departamentoAnterior    String?  @map("departamento_anterior") @db.NVarChar(100)
-  departamentoNuevo       String?  @map("departamento_nuevo") @db.NVarChar(100)
-  provinciaAnterior       String?  @map("provincia_anterior") @db.NVarChar(100)
-  provinciaNuevo          String?  @map("provincia_nuevo") @db.NVarChar(100)
-  distritoAnterior        String?  @map("distrito_anterior") @db.NVarChar(100)
-  distritoNuevo           String?  @map("distrito_nuevo") @db.NVarChar(100)
-  referenciaAnterior      String?  @map("referencia_anterior") @db.NVarChar(300)
-  referenciaNuevo         String?  @map("referencia_nuevo") @db.NVarChar(300)
-  estadoCivilAnterior     String?  @map("estado_civil_anterior") @db.VarChar(50)
-  estadoCivilNuevo        String?  @map("estado_civil_nuevo") @db.VarChar(50)
-  ipAddress               String?  @map("ip_address") @db.VarChar(45)
-  userAgent               String?  @map("user_agent") @db.VarChar(500)
-  estado                  String   @default("ACTUALIZADO") @db.VarChar(30)
-  createdAt               DateTime @default(now()) @map("created_at")
-  updatedAt               DateTime @updatedAt @map("updated_at")
+  id                                String    @id @default(uuid()) @db.NVarChar(36)
+  colegiadoId                       String    @map("colegiado_id") @db.VarChar(50)
+  cip                               String    @db.VarChar(50)
+  dni                               String    @db.VarChar(20)
+  nombres                           String    @db.NVarChar(200)
+  emailAnterior                     String?   @map("email_anterior") @db.VarChar(255)
+  emailNuevo                        String?   @map("email_nuevo") @db.VarChar(255)
+  celularAnterior                   String?   @map("celular_anterior") @db.VarChar(50)
+  celularNuevo                      String?   @map("celular_nuevo") @db.VarChar(50)
+  fechaNacimientoAnterior           String?   @map("fecha_nacimiento_anterior") @db.VarChar(50)
+  fechaNacimientoNuevo              String?   @map("fecha_nacimiento_nuevo") @db.VarChar(50)
+  sexoAnterior                      String?   @map("sexo_anterior") @db.VarChar(20)
+  sexoNuevo                         String?   @map("sexo_nuevo") @db.VarChar(20)
+  direccionAnterior                 String?   @map("direccion_anterior") @db.NVarChar(300)
+  direccionNuevo                    String?   @map("direccion_nuevo") @db.NVarChar(300)
+  departamentoAnterior              String?   @map("departamento_anterior") @db.NVarChar(100)
+  departamentoNuevo                 String?   @map("departamento_nuevo") @db.NVarChar(100)
+  provinciaAnterior                 String?   @map("provincia_anterior") @db.NVarChar(100)
+  provinciaNuevo                    String?   @map("provincia_nuevo") @db.NVarChar(100)
+  distritoAnterior                  String?   @map("distrito_anterior") @db.NVarChar(100)
+  distritoNuevo                     String?   @map("distrito_nuevo") @db.NVarChar(100)
+  referenciaAnterior                String?   @map("referencia_anterior") @db.NVarChar(300)
+  referenciaNuevo                   String?   @map("referencia_nuevo") @db.NVarChar(300)
+  estadoCivilAnterior               String?   @map("estado_civil_anterior") @db.VarChar(50)
+  estadoCivilNuevo                  String?   @map("estado_civil_nuevo") @db.VarChar(50)
+  ipAddress                         String?   @map("ip_address") @db.VarChar(45)
+  userAgent                         String?   @map("user_agent") @db.VarChar(500)
+  estado                            String    @default("ACTUALIZADO") @db.VarChar(30)
+  aceptoTerminos                    Boolean   @default(false) @map("acepto_terminos") @db.Bit
+  terminosVersion                   String?   @map("terminos_version") @db.VarChar(50)
+  terminosHash                      String?   @map("terminos_hash") @db.VarChar(64)
+  aceptoTerminosAt                  DateTime? @map("acepto_terminos_at") @db.DateTime2
+  consienteComunicacionesOpcionales Boolean   @default(false) @map("consiente_comunicaciones_opcionales") @db.Bit
+  requiereRevision                  Boolean   @default(false) @map("requiere_revision") @db.Bit
+  motivoRevision                    String?   @map("motivo_revision") @db.VarChar(100)
+  estadoRevision                    String    @default("NO_REQUIERE") @map("estado_revision") @db.VarChar(30)
+  revisadoPor                       String?   @map("revisado_por") @db.NVarChar(36)
+  revisadoAt                        DateTime? @map("revisado_at") @db.DateTime2
+  observacionRevision               String?   @map("observacion_revision") @db.NVarChar(500)
+  otpVerificado                     Boolean   @default(false) @map("otp_verificado") @db.Bit
+  otpDestino                        String?   @map("otp_destino") @db.VarChar(255)
+  alertaCorreoAnteriorEnviada       Boolean   @default(false) @map("alerta_correo_anterior_enviada") @db.Bit
+  createdAt                         DateTime  @default(now()) @map("created_at")
+  updatedAt                         DateTime  @updatedAt @map("updated_at")
 
   @@index([colegiadoId])
   @@index([cip])
   @@index([dni])
   @@index([createdAt])
+  @@index([estadoRevision])
   @@map("colegiado_actualizaciones")
+}
+
+model ActualizacionCaptchaReto {
+  id         Int      @id @default(autoincrement())
+  retoId     String   @unique @map("reto_id") @db.VarChar(64)
+  codigoHash String   @map("codigo_hash") @db.VarChar(64)
+  usado      Boolean  @default(false) @db.Bit
+  expiresAt  DateTime @map("expires_at") @db.DateTime2
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  createdAt  DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  @@index([expiresAt])
+  @@map("actualizacion_captcha_retos")
+}
+
+model ActualizacionSesion {
+  id                   Int       @id @default(autoincrement())
+  tokenHash            String    @unique @map("token_hash") @db.VarChar(64)
+  canalAuth            String    @default("EMAIL") @map("canal_auth") @db.VarChar(15)
+  identificadorHash    String?   @map("identificador_hash") @db.VarChar(64)
+  colegiadoId          String?   @map("colegiado_id") @db.VarChar(50)
+  cip                  String?   @db.VarChar(50)
+  dniHash              String?   @map("dni_hash") @db.VarChar(64)
+  estado               String    @default("OTP_PENDIENTE") @db.VarChar(30)
+  preguntasJson        String?   @map("preguntas_json") @db.NVarChar(MAX)
+  preguntaActualIdx    Int       @default(0) @map("pregunta_actual_idx")
+  recargasUsadas       Int       @default(0) @map("recargas_usadas")
+  intentosPreguntas    Int       @default(0) @map("intentos_preguntas")
+  otpHash              String?   @map("otp_hash") @db.VarChar(64)
+  otpDestino           String?   @map("otp_destino") @db.VarChar(255)
+  otpIntentos          Int       @default(0) @map("otp_intentos")
+  otpReenvios          Int       @default(0) @map("otp_reenvios")
+  otpEnviadoAt         DateTime? @map("otp_enviado_at") @db.DateTime2
+  otpExpiraEn          DateTime? @map("otp_expira_en") @db.DateTime2
+  payloadPendienteJson String?   @map("payload_pendiente_json") @db.NVarChar(MAX)
+  expiresAt            DateTime  @map("expires_at") @db.DateTime2
+  ipAddress            String?   @map("ip_address") @db.VarChar(45)
+  userAgent            String?   @map("user_agent") @db.VarChar(500)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.DateTime2
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.DateTime2
+
+  @@index([cip])
+  @@index([identificadorHash])
+  @@index([estado])
+  @@index([expiresAt])
+  @@map("actualizacion_sesiones")
+}
+
+model ActualizacionPoliticaPrivacidad {
+  id                          Int      @id @default(autoincrement())
+  version                     String   @unique @db.VarChar(50)
+  titulo                      String   @db.NVarChar(200)
+  titularBanco                String   @map("titular_banco") @db.NVarChar(250)
+  domicilioTitular            String   @map("domicilio_titular") @db.NVarChar(300)
+  codigoRnpdp                 String?  @map("codigo_rnpdp") @db.VarChar(100)
+  finalidadesNecesarias       String   @map("finalidades_necesarias") @db.NVarChar(MAX)
+  finalidadesOpcionales       String   @map("finalidades_opcionales") @db.NVarChar(MAX)
+  destinatariosTransferencias String?  @map("destinatarios_transferencias") @db.NVarChar(1000)
+  plazoConservacion           String   @map("plazo_conservacion") @db.NVarChar(500)
+  infoDecisionesAutomatizadas String   @map("info_decisiones_automatizadas") @db.NVarChar(500)
+  canalArcoEmail              String   @map("canal_arco_email") @db.VarChar(255)
+  canalArcoPresencial         String   @map("canal_arco_presencial") @db.NVarChar(300)
+  urlPoliticaPrivacidad       String?  @map("url_politica_privacidad") @db.NVarChar(500)
+  textoDeclaracionJurada      String   @map("texto_declaracion_jurada") @db.NVarChar(MAX)
+  textoHash                   String   @map("texto_hash") @db.VarChar(64)
+  aprobadoLegal               Boolean  @default(false) @map("aprobado_legal") @db.Bit
+  activo                      Boolean  @default(true) @db.Bit
+  actualizadoPor              String?  @map("actualizado_por") @db.NVarChar(36)
+  createdAt                   DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt                   DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  @@index([activo])
+  @@map("actualizacion_politicas_privacidad")
+}
+
+model ColegiadoSeguridadBloqueo {
+  id                 String    @id @default(uuid()) @db.NVarChar(36)
+  cip                String?   @db.VarChar(50)
+  identificadorHash  String?   @map("identificador_hash") @db.VarChar(64)
+  dni                String?   @db.VarChar(20)
+  intentosFallidos   Int       @default(1) @map("intentos_fallidos")
+  bloqueadoHasta     DateTime? @map("bloqueado_hasta") @db.DateTime2
+  ipAddress          String?   @map("ip_address") @db.VarChar(45)
+  motivo             String?   @default("EXCESO_INTENTOS_PREGUNTAS") @db.NVarChar(200)
+  activo             Boolean   @default(true) @db.Bit
+  desbloqueadoAt     DateTime? @map("desbloqueado_at") @db.DateTime2
+  desbloqueadoPor    String?   @map("desbloqueado_por") @db.NVarChar(36)
+  desbloqueadoMotivo String?   @map("desbloqueado_motivo") @db.NVarChar(200)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.DateTime2
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.DateTime2
+
+  @@index([cip])
+  @@index([identificadorHash])
+  @@index([bloqueadoHasta])
+  @@map("colegiado_seguridad_bloqueos")
 }
 
 // ============= SUCESIÓN INTESTADA (MÚLTIPLES BENEFICIARIOS) =============

@@ -131,6 +131,18 @@ export class LegacyService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  /**
+   * Ejecuta una sentencia de escritura controlada sobre LEGACY_DB SIN reintento
+   * automático (a diferencia de runQuery para SELECT), evitando ejecuciones
+   * duplicadas ante timeouts ambiguos. Uso exclusivo de actualizarDatosColegiado.
+   */
+  private async runWriteQuery<T>(build: (request: sql.Request) => Promise<T>): Promise<T> {
+    if (!this.pool) {
+      throw new Error('LEGACY_DB no disponible');
+    }
+    return build(this.pool.request());
+  }
+
   private enforceReadOnly(query: string) {
     const writeRegex = /^\s*(INSERT|UPDATE|DELETE|TRUNCATE|DROP|ALTER|CREATE|MERGE|EXEC|EXECUTE)\b/i;
     if (writeRegex.test(query.trim())) {
@@ -588,6 +600,104 @@ export class LegacyService implements OnModuleInit, OnModuleDestroy {
     return colegiado;
   }
 
+  /**
+   * Busca hasta 2 colegiados cuyo correo electrónico registrado en TPersona.cCorreoElectronico1
+   * coincida exactamente (case-insensitive y sin espacios laterales). Solo lectura (SELECT).
+   * Retorna arreglo para permitir detectar colisiones (duplicados) de correo.
+   */
+  async getColegiadosByEmail(email: string): Promise<any[]> {
+    if (!(await this.ensureConnected())) {
+      throw new NotFoundException('Base de datos no disponible');
+    }
+
+    const emailNormalized = (email || '').trim().toLowerCase();
+    if (!emailNormalized) return [];
+
+    const query = `
+      SELECT TOP 2
+        c.nIdColegiado AS COLEGIADO_ID,
+        c.cCodigoCIP AS NUM_COLEGIATURA,
+        c.cConsValorEstadoColegiado AS ESTADO_COLEGIADO_COD,
+        COALESCE(estCol.cConsDescripcion, 'Normal') AS ESTADO_COLEGIADO,
+        COALESCE(doc.cDocumentoIdentidad, '') AS DNI,
+        doc.cConsValorTipoDocIdentidad AS TIPO_DOC_COD,
+        c.cConsValorTipoAsociado AS TIPO_ASOCIADO_COD,
+        p.cNombres AS NOMBRES,
+        p.cApPaterno AS APELLIDO_PATERNO,
+        COALESCE(p.cApMaterno, '') AS APELLIDO_MATERNO,
+        CASE WHEN c.bHabilitado = 1 THEN 'HABILITADO' ELSE 'NO HABILITADO' END AS ESTADO_COLEGIATURA,
+        COALESCE(c.bHabilitado, 0) AS HABILITADO,
+        c.dFechaUltimoPago AS FECHA_ULTIMO_PAGO,
+        c.dFechaHabilitado AS FECHA_HABILITADO,
+        COALESCE(cap.cNombreCap, '') AS ESPECIALIDAD,
+        COALESCE(p.cNroCelular1, p.cTelefonoFijo, '') AS TELEFONO,
+        COALESCE(p.cCorreoElectronico1, '') AS EMAIL,
+        COALESCE(p.cDireccion, '') AS DIRECCION,
+        COALESCE(p.cReferenciaDireccion, '') AS REFERENCIA,
+        p.cCodUbigeoDepartamentoResidencia AS COD_DEPARTAMENTO,
+        p.cCodUbigeoProvinciaResidencia AS COD_PROVINCIA,
+        p.cCodUbigeoDistritoResidencia AS COD_DISTRITO,
+        COALESCE(u.cDepartamento, '') AS DEPARTAMENTO,
+        COALESCE(u.cProvincia, '') AS PROVINCIA,
+        COALESCE(u.cDistrito, '') AS DISTRITO,
+        pn.cConsValorEstadoCivil AS ESTADO_CIVIL_COD,
+        COALESCE(ec.cConsdescripcion, '') AS ESTADO_CIVIL,
+        cc.dFechaIncorporacionACIP AS FECHA_INGRESO,
+        p.dFechaNacCreacion AS FECHA_NACIMIENTO,
+        pn.cConsValorSexo AS SEXO
+      FROM TColegiado c
+      INNER JOIN TPersona p ON c.nIdPersona = p.nIdPersona
+      LEFT JOIN (
+        SELECT nIdPersona, cDocumentoIdentidad, cConsValorTipoDocIdentidad,
+          ROW_NUMBER() OVER (
+            PARTITION BY nIdPersona
+            ORDER BY
+              CASE
+                WHEN cConsValorTipoDocIdentidad = '1' THEN 1
+                WHEN cConsValorTipoDocIdentidad = '4' THEN 2
+                WHEN cConsValorTipoDocIdentidad = '7' THEN 3
+                ELSE 9
+              END,
+              nIdDocumentoPersona DESC
+          ) AS rn
+        FROM TDocumentoPersona
+        WHERE cConsValorTipoDocIdentidad IN ('1', '4', '6', '7')
+      ) doc ON p.nIdPersona = doc.nIdPersona AND doc.rn = 1
+      LEFT JOIN (
+        SELECT nIdColegiado, MAX(nIdCapitulo) AS nIdCapitulo, MAX(dFechaIncorporacionACIP) AS dFechaIncorporacionACIP
+        FROM TColegiadoCapitulo
+        GROUP BY nIdColegiado
+      ) cc ON c.nIdColegiado = cc.nIdColegiado
+      LEFT JOIN TCapitulo cap ON cc.nIdCapitulo = cap.nIdCapitulo
+      LEFT JOIN TPersonaNatural pn ON p.nIdPersona = pn.nIdPersona
+      LEFT JOIN TUbigeo u ON
+        p.cCodUbigeoDepartamentoResidencia = u.cDepCod
+        AND p.cCodUbigeoProvinciaResidencia = u.cProcod
+        AND p.cCodUbigeoDistritoResidencia = u.cDiscod
+      LEFT JOIN TConstante ec ON ec.nConsCod = 1021 AND (
+        ec.cConsValor = pn.cConsValorEstadoCivil
+        OR LTRIM(RTRIM(ec.cConsValor)) = LTRIM(RTRIM(pn.cConsValorEstadoCivil))
+        OR (
+          TRY_CAST(pn.cConsValorEstadoCivil AS INT) IS NOT NULL
+          AND TRY_CAST(ec.cConsValor AS INT) = TRY_CAST(pn.cConsValorEstadoCivil AS INT)
+        )
+      )
+      LEFT JOIN TConstante estCol ON estCol.nConsCod = 1103 AND (
+        estCol.cConsValor = c.cConsValorEstadoColegiado
+        OR LTRIM(RTRIM(estCol.cConsValor)) = LTRIM(RTRIM(c.cConsValorEstadoColegiado))
+      )
+      WHERE LOWER(LTRIM(RTRIM(p.cCorreoElectronico1))) = @email
+    `;
+
+    this.enforceReadOnly(query);
+    const result = await this.runQuery((request) => {
+      request.input('email', sql.VarChar(255), emailNormalized);
+      return request.query(query);
+    });
+
+    return result.recordset || [];
+  }
+
   async getTableColumns(tableName: string) {
     if (!this.pool || !this.isConnected) {
       return { error: 'DB no disponible' };
@@ -799,19 +909,27 @@ export class LegacyService implements OnModuleInit, OnModuleDestroy {
     }
 
     // Actualizar TPersona (email, celular, fechaNacimiento, direccion, referencia, ubigeos)
-    await this.runQuery(async (request) => {
+    // Uso de runWriteQuery (sin retry automático ante timeout)
+    await this.runWriteQuery(async (request) => {
       request.input('nIdPersona', sql.Int, nIdPersona);
 
       const setClauses: string[] = [];
 
       if (datos.email !== undefined && datos.email !== null && datos.email.trim() !== '') {
-        request.input('email', sql.VarChar(100), datos.email.trim());
+        request.input('email', sql.VarChar(100), datos.email.trim().slice(0, 100));
         setClauses.push('cCorreoElectronico1 = @email');
         updatedFields.push('cCorreoElectronico1');
       }
 
       if (datos.celular !== undefined && datos.celular !== null && datos.celular.trim() !== '') {
-        request.input('celular', sql.VarChar(15), datos.celular.trim().replace(/\D/g, ''));
+        // Regla confirmada para DBCIPCusco: para celulares peruanos (+51 / 519XXXXXXXX), guardar solo los 9 dígitos (9XXXXXXXX).
+        // Para números internacionales de otros países, guardar hasta 15 dígitos.
+        const rawCel = datos.celular.trim();
+        let soloDigitos = rawCel.replace(/\D/g, '');
+        if ((rawCel.startsWith('+51') || soloDigitos.startsWith('51')) && soloDigitos.length === 11 && soloDigitos.slice(2).startsWith('9')) {
+          soloDigitos = soloDigitos.slice(2);
+        }
+        request.input('celular', sql.VarChar(15), soloDigitos.slice(0, 15));
         setClauses.push('cNroCelular1 = @celular');
         updatedFields.push('cNroCelular1');
       }
@@ -860,9 +978,9 @@ export class LegacyService implements OnModuleInit, OnModuleDestroy {
       }
     });
 
-    // Actualizar TPersonaNatural (sexo, estado civil)
+    // Actualizar TPersonaNatural (sexo, estado civil) sin retry automático
     if (sexoCodigo || estadoCivilCodigo) {
-      await this.runQuery((request) => {
+      await this.runWriteQuery((request) => {
         request.input('nIdPersona', sql.Int, nIdPersona);
         const setPnClauses: string[] = [];
         const insertCols: string[] = ['nIdPersona'];

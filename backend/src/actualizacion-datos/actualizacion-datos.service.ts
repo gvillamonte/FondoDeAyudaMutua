@@ -1,17 +1,90 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  UnauthorizedException,
+  ServiceUnavailableException,
+  Logger,
+  Optional,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { LegacyService } from '../legacy/legacy.service';
-import { AuditService } from '../audit/audit.service';
+import { AuditService, PORTAL_COLEGIADOS_SYSTEM_USER_ID } from '../audit/audit.service';
 import { ActualizacionDatosEmailService } from './actualizacion-datos-email.service';
-import { ConsultarColegiadoDto, ActualizarDatosColegiadoDto, FiltroActualizacionesDto } from './dto/actualizacion-datos.dto';
+import {
+  IdentificarColegiadoDto,
+  EnviarCodigoAuthDto,
+  ValidarCodigoCorreoDto,
+  ResponderPreguntaDto,
+  SolicitarActualizacionDto,
+  ConfirmarOtpDto,
+  ReenviarOtpDto,
+  FiltroActualizacionesDto,
+  ResolverRevisionDto,
+  DesbloquearCipDto,
+  GuardarPoliticaPrivacidadDto,
+} from './dto/actualizacion-datos.dto';
 import {
   ActualizarEmailConfigDto,
   ProbarEnvioEmailDto,
   PrevisualizarEmailDto,
 } from './dto/actualizacion-datos-email-config.dto';
+import {
+  generarCaptchaSvg,
+  generarTokenOpaco,
+  generarCodigoOtp,
+  hashSeguro,
+  compararHashConstante,
+  enmascararCorreo,
+  generarPreguntasSeguridadServidor,
+  calcularHashPolitica,
+  PreguntaSeguridadCompleta,
+} from './actualizacion-datos-seguridad.helper';
 
 export const COOLDOWN_ACTUALIZACION_HORAS = 24;
 export const COOLDOWN_ACTUALIZACION_MS = COOLDOWN_ACTUALIZACION_HORAS * 60 * 60 * 1000;
+export const CAPTCHA_TTL_MS = 5 * 60 * 1000;
+export const AUTH_OTP_TTL_MINUTOS = 5;
+export const AUTH_OTP_TTL_MS = AUTH_OTP_TTL_MINUTOS * 60 * 1000;
+export const SESION_PREGUNTAS_TTL_MS = 5 * 60 * 1000;
+export const SESION_EDICION_TTL_SEGUNDOS = 180;
+export const SESION_EDICION_TTL_MS = SESION_EDICION_TTL_SEGUNDOS * 1000;
+export const OTP_TTL_MINUTOS = 10;
+export const OTP_TTL_MS = OTP_TTL_MINUTOS * 60 * 1000;
+export const OTP_REENVIO_COOLDOWN_MS = 60 * 1000;
+export const MAX_CODIGOS_POR_15_MIN = 3;
+export const MAX_SESIONES_PREGUNTAS_FALLIDAS_24H = 3;
+export const MAX_INTENTOS_OTP = 3;
+export const MAX_REENVIOS_OTP = 3;
+export const MAX_INTENTOS_AUTH_FALLIDOS = 5;
+
+const POLITICA_PRIVACIDAD_FALLBACK = {
+  version: 'LPDP-2026-v1',
+  titulo: 'Cláusula Informativa de Protección de Datos Personales (Ley N.º 29733 y D.S. N.º 016-2024-JUS)',
+  titularBanco: 'Colegio de Ingenieros del Perú — Consejo Departamental Cusco',
+  domicilioTitular: 'Urb. Larapa Grande A-1, San Jerónimo, Cusco, Perú (editable desde el panel administrativo)',
+  codigoRnpdp: null as string | null,
+  finalidadesNecesarias:
+    'Mantener actualizado el padrón oficial de colegiados, emitir constancias y certificados de habilidad, gestionar beneficios institucionales (FAM/ISS), validar la identidad del titular y remitir notificaciones administrativas u operativas vinculadas a la colegiatura. Los campos marcados con (*) son obligatorios para completar la actualización; los demás son facultativos.',
+  finalidadesOpcionales:
+    'Enviar comunicaciones informativas adicionales sobre cursos, diplomados, congresos institucionales, actividades gremiales y enlaces a canales informativos de su Capítulo Profesional (autorización facultativa y revocable).',
+  destinatariosTransferencias:
+    'Los datos son tratados por el CIP Consejo Departamental Cusco y, de ser estrictamente necesario para la prestación técnica del servicio (infraestructura de servidores y envío de correos electrónicos), por proveedores que actúan como encargados de tratamiento bajo deber de confidencialidad.',
+  plazoConservacion:
+    'Los datos personales del padrón colegial y su trazabilidad de cambios se conservarán durante la vigencia de la relación colegial y posteriormente por los plazos exigidos por normativa legal, estatutaria y de auditoría aplicable.',
+  infoDecisionesAutomatizadas:
+    'El tratamiento realizado mediante este portal no adopta decisiones automatizadas basadas en elaboración de perfiles que produzcan efectos jurídicos perjudiciales para el colegiado. Los cambios críticos de filiación o sin acceso al correo previo son revisados por personal autorizado.',
+  canalArcoEmail: 'mesadepartes@cipcusco.org.pe',
+  canalArcoPresencial:
+    'Mesa de Partes del Consejo Departamental Cusco (trámite gratuito de derechos de Acceso, Rectificación, Cancelación, Oposición y Portabilidad)',
+  urlPoliticaPrivacidad: null as string | null,
+  textoDeclaracionJurada:
+    'Declaro bajo juramento que los datos personales consignados en este formulario son verídicos, vigentes y corresponden a mi persona como colegiado titular, y confirmo haber leído la Cláusula Informativa sobre el tratamiento de mis datos personales conforme a la Ley N.º 29733 y su Reglamento (D.S. N.º 016-2024-JUS).',
+  aprobadoLegal: false,
+};
 
 @Injectable()
 export class ActualizacionDatosService {
@@ -22,12 +95,165 @@ export class ActualizacionDatosService {
     private legacyService: LegacyService,
     private auditService: AuditService,
     private emailService: ActualizacionDatosEmailService,
+    @Optional() private configService?: ConfigService,
   ) {}
 
-  /**
-   * Valida si el colegiado se encuentra en un estado que le impide
-   * realizar actualización de datos (Fallecido, Temporal o Transferido).
-   */
+  private getHmacSecret(): string {
+    return (
+      this.configService?.get<string>('ACTUALIZACION_HMAC_SECRET') ||
+      this.configService?.get<string>('JWT_SECRET') ||
+      process.env.ACTUALIZACION_HMAC_SECRET ||
+      process.env.JWT_SECRET ||
+      'cip-cusco-actualizacion-dev-secret-change-in-prod'
+    );
+  }
+
+  private formatearFechaLima(date: Date): string {
+    return date.toLocaleString('es-PE', {
+      timeZone: 'America/Lima',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  }
+
+  private construirTextoRestante(ms: number): {
+    horasRestantes: number;
+    minutosRestantes: number;
+    tiempoTexto: string;
+  } {
+    const horasRestantes = Math.floor(ms / (1000 * 60 * 60));
+    const minutosRestantes = Math.ceil((ms % (1000 * 60 * 60)) / (1000 * 60));
+    const tiempoTexto =
+      horasRestantes > 0
+        ? `${horasRestantes} hora${horasRestantes > 1 ? 's' : ''} y ${minutosRestantes} minuto${minutosRestantes > 1 ? 's' : ''}`
+        : `${minutosRestantes} minuto${minutosRestantes > 1 ? 's' : ''}`;
+    return { horasRestantes, minutosRestantes, tiempoTexto };
+  }
+
+  // ============================================================================
+  // 1. CLÁUSULA INFORMATIVA / POLÍTICA DE PRIVACIDAD (LEY N.º 29733 / D.S. 016-2024-JUS)
+  // ============================================================================
+
+  async obtenerPoliticaPrivacidadActiva() {
+    try {
+      const activa = await this.prisma.actualizacionPoliticaPrivacidad?.findFirst({
+        where: { activo: true },
+        orderBy: { id: 'desc' },
+      });
+      if (activa) {
+        const textoHash =
+          activa.textoHash && activa.textoHash !== 'DRAFT_HASH_PENDIENTE_RECALCULO_SERVICIO'
+            ? activa.textoHash
+            : calcularHashPolitica(activa);
+        return { ...activa, textoHash };
+      }
+    } catch (err: any) {
+      this.logger.warn(`No se pudo leer actualizacion_politicas_privacidad: ${err.message}`);
+    }
+
+    return {
+      id: 0,
+      ...POLITICA_PRIVACIDAD_FALLBACK,
+      textoHash: calcularHashPolitica(POLITICA_PRIVACIDAD_FALLBACK),
+      activo: true,
+    };
+  }
+
+  async listarPoliticasPrivacidad() {
+    return this.prisma.actualizacionPoliticaPrivacidad.findMany({
+      orderBy: { id: 'desc' },
+    });
+  }
+
+  async guardarPoliticaPrivacidad(
+    dto: GuardarPoliticaPrivacidadDto,
+    usuarioId: string,
+    ip: string,
+    userAgent?: string,
+  ) {
+    const existente = await this.prisma.actualizacionPoliticaPrivacidad.findUnique({
+      where: { version: dto.version },
+    });
+    if (existente) {
+      throw new BadRequestException(
+        `La versión "${dto.version}" ya existe. Por trazabilidad de la Ley N.º 29733, cree un nuevo identificador de versión (ej. LPDP-2026-v2).`,
+      );
+    }
+
+    const textoHash = calcularHashPolitica({
+      version: dto.version,
+      titulo: dto.titulo,
+      titularBanco: dto.titularBanco,
+      domicilioTitular: dto.domicilioTitular,
+      codigoRnpdp: dto.codigoRnpdp || null,
+      finalidadesNecesarias: dto.finalidadesNecesarias,
+      finalidadesOpcionales: dto.finalidadesOpcionales,
+      destinatariosTransferencias: dto.destinatariosTransferencias || null,
+      plazoConservacion: dto.plazoConservacion,
+      infoDecisionesAutomatizadas: dto.infoDecisionesAutomatizadas,
+      canalArcoEmail: dto.canalArcoEmail,
+      canalArcoPresencial: dto.canalArcoPresencial,
+      urlPoliticaPrivacidad: dto.urlPoliticaPrivacidad || null,
+      textoDeclaracionJurada: dto.textoDeclaracionJurada,
+    });
+
+    await this.prisma.actualizacionPoliticaPrivacidad.updateMany({
+      where: { activo: true },
+      data: { activo: false },
+    });
+
+    const nueva = await this.prisma.actualizacionPoliticaPrivacidad.create({
+      data: {
+        version: dto.version,
+        titulo: dto.titulo,
+        titularBanco: dto.titularBanco,
+        domicilioTitular: dto.domicilioTitular,
+        codigoRnpdp: dto.codigoRnpdp || null,
+        finalidadesNecesarias: dto.finalidadesNecesarias,
+        finalidadesOpcionales: dto.finalidadesOpcionales,
+        destinatariosTransferencias: dto.destinatariosTransferencias || null,
+        plazoConservacion: dto.plazoConservacion,
+        infoDecisionesAutomatizadas: dto.infoDecisionesAutomatizadas,
+        canalArcoEmail: dto.canalArcoEmail,
+        canalArcoPresencial: dto.canalArcoPresencial,
+        urlPoliticaPrivacidad: dto.urlPoliticaPrivacidad || null,
+        textoDeclaracionJurada: dto.textoDeclaracionJurada,
+        textoHash,
+        aprobadoLegal: Boolean(dto.aprobadoLegal),
+        activo: true,
+        actualizadoPor: usuarioId,
+      },
+    });
+
+    await this.auditService.log({
+      userId: usuarioId,
+      action: 'CREATE',
+      entity: 'actualizacion_politica_privacidad',
+      entityId: String(nueva.id),
+      changes: {
+        version: { old: null, new: nueva.version },
+        aprobadoLegal: { old: null, new: nueva.aprobadoLegal },
+        textoHash: { old: null, new: nueva.textoHash },
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return {
+      success: true,
+      message: `Nueva versión de Cláusula Informativa (${nueva.version}) activada correctamente.`,
+      data: nueva,
+    };
+  }
+
+  // ============================================================================
+  // 2. VALIDACIONES DE ESTADO, COOLDOWN Y BLOQUEOS DE SEGURIDAD (FAIL-CLOSED)
+  // ============================================================================
+
   async validarEstadoColegiadoParaActualizacion(colegiado: any): Promise<{
     bloqueado: boolean;
     tipo?: 'FALLECIDO' | 'TEMPORAL' | 'TRANSFERIDO';
@@ -39,7 +265,6 @@ export class ActualizacionDatosService {
     const nombreEstado = String(colegiado.ESTADO_COLEGIADO || '').toUpperCase().trim();
     const estadoColegiatura = String(colegiado.ESTADO_COLEGIATURA || '').toUpperCase().trim();
 
-    // 1. Verificar si es FALLECIDO (por código 5, descripción o expediente FAM en APP_DB)
     let esFallecido = codEstado === '5' || nombreEstado.includes('FALLEC') || estadoColegiatura.includes('FALLEC');
 
     if (!esFallecido) {
@@ -62,9 +287,7 @@ export class ActualizacionDatosService {
           },
           select: { id: true },
         });
-        if (fallecidoEnFam) {
-          esFallecido = true;
-        }
+        if (fallecidoEnFam) esFallecido = true;
       } catch (err: any) {
         this.logger.warn(`No se pudo verificar fallecimiento en FAM: ${err.message}`);
       }
@@ -74,41 +297,37 @@ export class ActualizacionDatosService {
       return {
         bloqueado: true,
         tipo: 'FALLECIDO',
-        mensaje: 'El colegiado figura como FALLECIDO en el padrón institucional. Por normativa del Colegio de Ingenieros del Perú, no está permitida la actualización de datos personales.',
+        mensaje:
+          'El colegiado figura como FALLECIDO en el padrón institucional. Por normativa del Colegio de Ingenieros del Perú, no está permitida la actualización de datos personales.',
       };
     }
 
-    // 2. Verificar si es TEMPORAL (código 2 o descripción)
     const esTemporal = codEstado === '2' || nombreEstado.includes('TEMPORAL');
     if (esTemporal) {
       return {
         bloqueado: true,
         tipo: 'TEMPORAL',
-        mensaje: 'El colegiado figura con estado TEMPORAL en el padrón institucional. No está habilitado para realizar la actualización de datos a través de este portal. Debe regularizar su colegiatura presencialmente en el Consejo Departamental.',
+        mensaje:
+          'El colegiado figura con estado TEMPORAL en el padrón institucional. No está habilitado para realizar la actualización de datos a través de este portal. Debe regularizar su colegiatura presencialmente en el Consejo Departamental.',
       };
     }
 
-    // 3. Verificar si es TRANSFERIDO (código 3 o descripción)
     const esTransferido = codEstado === '3' || nombreEstado.includes('TRANSF');
     if (esTransferido) {
       return {
         bloqueado: true,
         tipo: 'TRANSFERIDO',
-        mensaje: 'El colegiado figura con estado TRANSFERIDO en el padrón del Consejo Departamental de Cusco. No está habilitado para realizar la actualización de datos en este portal institucional.',
+        mensaje:
+          'El colegiado figura con estado TRANSFERIDO en el padrón del Consejo Departamental de Cusco. No está habilitado para realizar la actualización de datos en este portal institucional.',
       };
     }
 
     return { bloqueado: false };
   }
 
-  /**
-   * Verifica si el colegiado tiene una actualización reciente (< 24 horas).
-   * Por motivos de seguridad institucional y resguardo de identidad,
-   * se bloquean nuevas actualizaciones dentro de las 24 horas posteriores.
-   */
   verificarCooldownActualizacion(ultimaActualizacion: any) {
     if (!ultimaActualizacion) return null;
-    const fechaModificacion = new Date(ultimaActualizacion.updatedAt || ultimaActualizacion.createdAt);
+    const fechaModificacion = new Date(ultimaActualizacion.createdAt || ultimaActualizacion.updatedAt);
     if (isNaN(fechaModificacion.getTime())) return null;
 
     const ahora = Date.now();
@@ -116,24 +335,9 @@ export class ActualizacionDatosService {
 
     if (tiempoTranscurrido >= 0 && tiempoTranscurrido < COOLDOWN_ACTUALIZACION_MS) {
       const tiempoRestanteMs = COOLDOWN_ACTUALIZACION_MS - tiempoTranscurrido;
-      const horasRestantes = Math.floor(tiempoRestanteMs / (1000 * 60 * 60));
-      const minutosRestantes = Math.ceil((tiempoRestanteMs % (1000 * 60 * 60)) / (1000 * 60));
+      const { horasRestantes, minutosRestantes, tiempoTexto } = this.construirTextoRestante(tiempoRestanteMs);
       const proximaFechaDisponible = new Date(fechaModificacion.getTime() + COOLDOWN_ACTUALIZACION_MS);
-
-      const proximaFechaStr = proximaFechaDisponible.toLocaleString('es-PE', {
-        timeZone: 'America/Lima',
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true,
-      });
-
-      const tiempoTexto =
-        horasRestantes > 0
-          ? `${horasRestantes} hora${horasRestantes > 1 ? 's' : ''} y ${minutosRestantes} minuto${minutosRestantes > 1 ? 's' : ''}`
-          : `${minutosRestantes} minuto${minutosRestantes > 1 ? 's' : ''}`;
+      const proximaFechaStr = this.formatearFechaLima(proximaFechaDisponible);
 
       return {
         bloqueado: true,
@@ -143,7 +347,7 @@ export class ActualizacionDatosService {
         tiempoTexto,
         proximaFechaStr,
         proximaFechaDisponible: proximaFechaDisponible.toISOString(),
-        mensaje: `Por motivos de seguridad y resguardo de la identidad institucional de los colegiados, solo se permite realizar una actualización de datos cada 24 horas. Sus datos fueron actualizados recientemente y se encuentran protegidos. Podrá realizar una nueva actualización a partir del ${proximaFechaStr} (dentro de ${tiempoTexto}).`,
+        mensaje: `Por motivos de seguridad y resguardo de la identidad institucional, solo se permite realizar una actualización de datos cada 24 horas. Podrá realizar una nueva actualización a partir del ${proximaFechaStr} (dentro de ${tiempoTexto}).`,
       };
     }
 
@@ -151,51 +355,32 @@ export class ActualizacionDatosService {
   }
 
   /**
-   * Verifica si el colegiado se encuentra bloqueado por 24 horas
-   * debido a superar las 2 oportunidades en preguntas secretas de identidad.
+   * Verifica bloqueo activo de 24h en `colegiado_seguridad_bloqueos` (FAIL-CLOSED).
+   * Soporta búsqueda por `cip` y/o `identificadorHash` (correo).
    */
-  async verificarBloqueoSeguridad(cip: string): Promise<any | null> {
+  async verificarBloqueoSeguridad(cip?: string | null, identificadorHash?: string | null): Promise<any | null> {
     const cipNormalized = String(cip || '').trim();
-    if (!cipNormalized) return null;
+    const idHashNormalized = String(identificadorHash || '').trim();
+    if (!cipNormalized && !idHashNormalized) return null;
+
+    const orConds: any[] = [];
+    if (cipNormalized) orConds.push({ cip: cipNormalized });
+    if (idHashNormalized) orConds.push({ identificadorHash: idHashNormalized });
 
     try {
-      if (!this.prisma?.$queryRawUnsafe) return null;
+      const rec = await this.prisma.colegiadoSeguridadBloqueo.findFirst({
+        where: { activo: true, OR: orConds, bloqueadoHasta: { not: null } },
+        orderBy: { updatedAt: 'desc' },
+      });
 
-      const records: any[] = await this.prisma.$queryRawUnsafe(
-        `SELECT TOP 1 id, cip, intentos_fallidos, bloqueado_hasta
-         FROM colegiado_seguridad_bloqueos
-         WHERE cip = @P1
-         ORDER BY updated_at DESC`,
-        cipNormalized,
-      );
+      if (!rec || !rec.bloqueadoHasta) return null;
 
-      if (!records || records.length === 0) return null;
-      const rec = records[0];
-
-      if (!rec.bloqueado_hasta) return null;
-
-      const hastaDate = new Date(rec.bloqueado_hasta);
-      const ahora = Date.now();
-      const tiempoRestanteMs = hastaDate.getTime() - ahora;
+      const hastaDate = new Date(rec.bloqueadoHasta);
+      const tiempoRestanteMs = hastaDate.getTime() - Date.now();
 
       if (tiempoRestanteMs > 0) {
-        const horasRestantes = Math.floor(tiempoRestanteMs / (1000 * 60 * 60));
-        const minutosRestantes = Math.ceil((tiempoRestanteMs % (1000 * 60 * 60)) / (1000 * 60));
-        const tiempoTexto =
-          horasRestantes > 0
-            ? `${horasRestantes} hora${horasRestantes > 1 ? 's' : ''} y ${minutosRestantes} minuto${minutosRestantes > 1 ? 's' : ''}`
-            : `${minutosRestantes} minuto${minutosRestantes > 1 ? 's' : ''}`;
-
-        const proximaFechaStr = hastaDate.toLocaleString('es-PE', {
-          timeZone: 'America/Lima',
-          day: '2-digit',
-          month: '2-digit',
-          year: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: true,
-        });
-
+        const { horasRestantes, minutosRestantes, tiempoTexto } = this.construirTextoRestante(tiempoRestanteMs);
+        const proximaFechaStr = this.formatearFechaLima(hastaDate);
         return {
           bloqueado: true,
           tipo: 'BLOQUEO_INTENTOS_24H' as const,
@@ -204,450 +389,193 @@ export class ActualizacionDatosService {
           tiempoTexto,
           proximaFechaStr,
           proximaFechaDisponible: hastaDate.toISOString(),
-          mensaje: `Ha superado el número máximo de intentos permitidos (2 oportunidades) para validar sus preguntas de seguridad. Por motivos de resguardo institucional y protección de su expediente colegial, su acceso ha sido bloqueado temporalmente por 24 horas. Podrá intentar nuevamente a partir del ${proximaFechaStr} (dentro de ${tiempoTexto}).`,
+          mensaje: `Ha superado el número máximo de intentos permitidos para validar su identidad. Por seguridad, su acceso ha sido bloqueado temporalmente por 24 horas. Podrá intentar nuevamente a partir del ${proximaFechaStr} (dentro de ${tiempoTexto}).`,
         };
-      } else {
-        // Expiró el período de 24 horas: desbloquear
-        if (this.prisma?.$executeRawUnsafe) {
-          await this.prisma.$executeRawUnsafe(
-            `DELETE FROM colegiado_seguridad_bloqueos WHERE cip = @P1`,
-            cipNormalized,
-          );
-        }
-        return null;
       }
-    } catch (err: any) {
-      this.logger.warn(`Nota en verificación de bloqueo de seguridad para CIP ${cipNormalized}: ${err.message}`);
+
+      // Expiró el bloqueo: desactivación lógica (sin DELETE) para conservar trazabilidad
+      await this.prisma.colegiadoSeguridadBloqueo.update({
+        where: { id: rec.id },
+        data: {
+          activo: false,
+          desbloqueadoAt: new Date(),
+          desbloqueadoMotivo: 'EXPIRACION_24H',
+        },
+      });
       return null;
-    }
-  }
-
-  /**
-   * Registra un intento fallido en las preguntas secretas.
-   * Si alcanza 2 intentos fallidos, se bloquea por 24 horas.
-   */
-  async registrarIntentoFallido(cip: string, dni?: string, ipAddress?: string): Promise<any> {
-    const cipNormalized = String(cip || '').trim();
-    const dniNormalized = dni ? String(dni).trim() : null;
-    const ip = ipAddress ? String(ipAddress).slice(0, 45) : 'unknown';
-
-    if (!cipNormalized) {
-      throw new BadRequestException('El número de CIP es obligatorio');
-    }
-
-    try {
-      if (!this.prisma?.$queryRawUnsafe || !this.prisma?.$executeRawUnsafe) {
-        return {
-          bloqueado: false,
-          intentosFallidos: 1,
-          intentosRestantes: 1,
-          mensaje: 'Respuesta incorrecta. Le queda 1 oportunidad antes de que su acceso sea bloqueado por 24 horas.',
-        };
-      }
-
-      const records: any[] = await this.prisma.$queryRawUnsafe(
-        `SELECT TOP 1 id, intentos_fallidos, bloqueado_hasta
-         FROM colegiado_seguridad_bloqueos
-         WHERE cip = @P1
-         ORDER BY updated_at DESC`,
-        cipNormalized,
+    } catch (err: any) {
+      this.logger.error(`[SEGURIDAD_FAIL_CLOSED] Error al verificar bloqueo de seguridad: ${err.message}`);
+      throw new ServiceUnavailableException(
+        'El servicio de verificación de seguridad no está disponible temporalmente. Intente nuevamente en unos minutos.',
       );
+    }
+  }
 
-      const ahora = Date.now();
-      let intentosActuales = 0;
-      let recordId: string | null = null;
+  private async registrarFalloSeguridadInterno(params: {
+    cip?: string | null;
+    identificadorHash?: string | null;
+    dni?: string | null;
+    ip: string;
+    userAgent?: string;
+    motivo: 'EXCESO_INTENTOS_PREGUNTAS' | 'FALLO_IDENTIFICACION' | 'EXCESO_INTENTOS_OTP';
+    umbralBloqueo: number;
+    detalleInterno?: Record<string, any>;
+  }) {
+    const cipNormalized = params.cip ? String(params.cip).trim() : null;
+    const idHashNormalized = params.identificadorHash ? String(params.identificadorHash).trim() : null;
 
-      if (records && records.length > 0) {
-        const rec = records[0];
-        recordId = rec.id;
-        if (rec.bloqueado_hasta && new Date(rec.bloqueado_hasta).getTime() <= ahora) {
-          intentosActuales = 0;
-        } else {
-          intentosActuales = Number(rec.intentos_fallidos || 0);
-        }
-      }
+    const whereCond: any = { activo: true, motivo: params.motivo };
+    if (cipNormalized && idHashNormalized) {
+      whereCond.OR = [{ cip: cipNormalized }, { identificadorHash: idHashNormalized }];
+    } else if (cipNormalized) {
+      whereCond.cip = cipNormalized;
+    } else if (idHashNormalized) {
+      whereCond.identificadorHash = idHashNormalized;
+    }
 
-      const nuevosIntentos = intentosActuales + 1;
+    const rec = await this.prisma.colegiadoSeguridadBloqueo.findFirst({
+      where: whereCond,
+      orderBy: { updatedAt: 'desc' },
+    });
 
-      if (nuevosIntentos >= 2) {
-        // Bloqueo estricto por 24 horas
-        const fechaBloqueo = new Date(ahora + COOLDOWN_ACTUALIZACION_MS);
-        const fechaIso = fechaBloqueo.toISOString();
-
-        if (recordId) {
-          await this.prisma.$executeRawUnsafe(
-            `UPDATE colegiado_seguridad_bloqueos
-             SET intentos_fallidos = @P1,
-                 bloqueado_hasta = @P2,
-                 ip_address = @P3,
-                 updated_at = SYSDATETIME()
-             WHERE id = @P4`,
-            nuevosIntentos,
-            fechaIso,
-            ip,
-            recordId,
-          );
-        } else {
-          await this.prisma.$executeRawUnsafe(
-            `INSERT INTO colegiado_seguridad_bloqueos (id, cip, dni, intentos_fallidos, bloqueado_hasta, ip_address, created_at, updated_at)
-             VALUES (NEWID(), @P1, @P2, @P3, @P4, @P5, SYSDATETIME(), SYSDATETIME())`,
-            cipNormalized,
-            dniNormalized,
-            nuevosIntentos,
-            fechaIso,
-            ip,
-          );
-        }
-
-        const proximaFechaStr = fechaBloqueo.toLocaleString('es-PE', {
-          timeZone: 'America/Lima',
-          day: '2-digit',
-          month: '2-digit',
-          year: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: true,
+    const ahora = Date.now();
+    let intentosActuales = 0;
+    if (rec) {
+      if (rec.bloqueadoHasta && new Date(rec.bloqueadoHasta).getTime() <= ahora) {
+        await this.prisma.colegiadoSeguridadBloqueo.update({
+          where: { id: rec.id },
+          data: { activo: false, desbloqueadoAt: new Date(), desbloqueadoMotivo: 'EXPIRACION_24H' },
         });
-
-        this.logger.warn(`[SEGURIDAD] CIP ${cipNormalized} bloqueado por 24 horas (2 intentos fallidos en preguntas).`);
-
-        return {
-          bloqueado: true,
-          tipo: 'BLOQUEO_INTENTOS_24H' as const,
-          intentosFallidos: nuevosIntentos,
-          intentosRestantes: 0,
-          horasRestantes: 24,
-          minutosRestantes: 0,
-          tiempoTexto: '24 horas',
-          proximaFechaStr,
-          proximaFechaDisponible: fechaIso,
-          mensaje: `Ha superado las 2 oportunidades permitidas para responder las preguntas secretas de identidad. Por motivos de resguardo y seguridad de su expediente colegial, su acceso ha sido bloqueado por 24 horas. Podrá intentar nuevamente el ${proximaFechaStr}.`,
-        };
       } else {
-        // Primer fallo: le queda 1 oportunidad
-        if (recordId) {
-          await this.prisma.$executeRawUnsafe(
-            `UPDATE colegiado_seguridad_bloqueos
-             SET intentos_fallidos = @P1,
-                 ip_address = @P2,
-                 updated_at = SYSDATETIME()
-             WHERE id = @P3`,
-            nuevosIntentos,
-            ip,
-            recordId,
-          );
-        } else {
-          await this.prisma.$executeRawUnsafe(
-            `INSERT INTO colegiado_seguridad_bloqueos (id, cip, dni, intentos_fallidos, bloqueado_hasta, ip_address, created_at, updated_at)
-             VALUES (NEWID(), @P1, @P2, @P3, NULL, @P4, SYSDATETIME(), SYSDATETIME())`,
-            cipNormalized,
-            dniNormalized,
-            nuevosIntentos,
-            ip,
-          );
-        }
+        intentosActuales = Number(rec.intentosFallidos || 0);
+      }
+    }
 
-        return {
-          bloqueado: false,
+    const nuevosIntentos = intentosActuales + 1;
+    const debeBloquear = nuevosIntentos >= params.umbralBloqueo;
+    const fechaBloqueo = debeBloquear ? new Date(ahora + COOLDOWN_ACTUALIZACION_MS) : null;
+
+    let savedId: string;
+    if (rec && !(rec.bloqueadoHasta && new Date(rec.bloqueadoHasta).getTime() <= ahora)) {
+      const updated = await this.prisma.colegiadoSeguridadBloqueo.update({
+        where: { id: rec.id },
+        data: {
+          cip: cipNormalized || rec.cip,
+          identificadorHash: idHashNormalized || rec.identificadorHash,
           intentosFallidos: nuevosIntentos,
-          intentosRestantes: 1,
-          mensaje: 'Respuesta incorrecta (Intento 1 de 2 fallido). Le queda únicamente 1 oportunidad antes de que su acceso sea bloqueado por 24 horas. Por seguridad, se han cargado nuevas preguntas y opciones de respuesta.',
-        };
-      }
-    } catch (err: any) {
-      this.logger.error(`Error al registrar intento fallido para CIP ${cipNormalized}: ${err.message}`);
-      return {
-        bloqueado: false,
-        intentosFallidos: 1,
-        intentosRestantes: 1,
-        mensaje: 'Respuesta incorrecta. Le queda 1 oportunidad antes de que su acceso sea bloqueado por 24 horas.',
-      };
-    }
-  }
-
-  /**
-   * Limpia los intentos fallidos una vez que el colegiado responde con éxito.
-   */
-  async limpiarIntentosFallidos(cip: string): Promise<{ success: boolean }> {
-    const cipNormalized = String(cip || '').trim();
-    if (!cipNormalized) return { success: false };
-
-    try {
-      if (this.prisma?.$executeRawUnsafe) {
-        await this.prisma.$executeRawUnsafe(
-          `DELETE FROM colegiado_seguridad_bloqueos WHERE cip = @P1`,
-          cipNormalized,
-        );
-      }
-      return { success: true };
-    } catch (err: any) {
-      this.logger.warn(`Nota al limpiar intentos para CIP ${cipNormalized}: ${err.message}`);
-      return { success: false };
-    }
-  }
-
-  /**
-   * Verifica si un N° CIP existe en el padrón del colegio.
-   * Primer paso del flujo de actualización antes de solicitar el DNI.
-   */
-  async verificarCip(cip: string) {
-    const cipNormalized = String(cip).trim();
-    if (!cipNormalized) {
-      throw new BadRequestException('El número de CIP es obligatorio');
-    }
-
-    // Regla de Seguridad: Bloqueo de 24 horas si superó 2 intentos en preguntas secretas
-    const bloqueoSeguridad = await this.verificarBloqueoSeguridad(cipNormalized);
-    if (bloqueoSeguridad && bloqueoSeguridad.bloqueado) {
-      throw new ForbiddenException({
-        statusCode: 403,
-        bloqueado: true,
-        estadoColegiado: 'BLOQUEO_INTENTOS_24H',
-        cooldown: true,
-        horasRestantes: bloqueoSeguridad.horasRestantes,
-        minutosRestantes: bloqueoSeguridad.minutosRestantes,
-        tiempoTexto: bloqueoSeguridad.tiempoTexto,
-        proximaFechaStr: bloqueoSeguridad.proximaFechaStr,
-        proximaActualizacionDisponible: bloqueoSeguridad.proximaFechaDisponible,
-        message: bloqueoSeguridad.mensaje,
+          bloqueadoHasta: fechaBloqueo,
+          ipAddress: params.ip.slice(0, 45),
+        },
       });
-    }
-
-    let colegiado: any = null;
-    try {
-      colegiado = await this.legacyService.getColegiadoByNumero(cipNormalized);
-    } catch {
-      colegiado = null;
-    }
-
-    if (!colegiado) {
-      throw new NotFoundException(`No se encontró ningún colegiado con el N° CIP ${cipNormalized}`);
-    }
-
-    const estadoVal = await this.validarEstadoColegiadoParaActualizacion(colegiado);
-    if (estadoVal.bloqueado) {
-      throw new ForbiddenException({
-        statusCode: 403,
-        bloqueado: true,
-        estadoColegiado: estadoVal.tipo,
-        message: estadoVal.mensaje,
+      savedId = updated.id;
+    } else {
+      const created = await this.prisma.colegiadoSeguridadBloqueo.create({
+        data: {
+          cip: cipNormalized,
+          identificadorHash: idHashNormalized,
+          dni: params.dni ? String(params.dni).slice(0, 20) : null,
+          intentosFallidos: nuevosIntentos,
+          bloqueadoHasta: fechaBloqueo,
+          ipAddress: params.ip.slice(0, 45),
+          motivo: params.motivo,
+          activo: true,
+        },
       });
+      savedId = created.id;
     }
 
-    const nombreCompleto = [
-      colegiado.NOMBRES,
-      colegiado.APELLIDO_PATERNO,
-      colegiado.APELLIDO_MATERNO,
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .trim();
-
-    // Enmascarar nombre para confirmar visualmente al titular (ej: J*** P*** L***)
-    const partes = nombreCompleto.split(' ');
-    const nombreEnmascarado = partes
-      .map((p) => (p.length > 2 ? p[0] + '*'.repeat(Math.min(5, p.length - 2)) + p[p.length - 1] : p))
-      .join(' ');
-
-    const esVitalicio = String(colegiado.TIPO_ASOCIADO_COD || '').trim() === '2';
-    const tipoDocCod = String(colegiado.TIPO_DOC_COD || '').trim();
-    const tipoDocumento = tipoDocCod === '4' ? 'CE' : 'DNI';
-    const tipoDocumentoNombre = tipoDocCod === '4' ? 'Cédula de Extranjería' : 'DNI';
+    // Registrar intento/bloqueo en audit_logs inmutable
+    await this.auditService.log({
+      userId: PORTAL_COLEGIADOS_SYSTEM_USER_ID,
+      action: debeBloquear ? 'CREATE' : 'UPDATE',
+      entity: 'colegiado_seguridad_bloqueo',
+      entityId: savedId,
+      changes: {
+        subAction: debeBloquear ? 'BLOQUEO_24H_ACTIVADO' : 'INTENTO_FALLIDO',
+        cip: cipNormalized,
+        motivo: params.motivo,
+        intentosFallidos: nuevosIntentos,
+        bloqueadoHasta: fechaBloqueo ? fechaBloqueo.toISOString() : null,
+        ...(params.detalleInterno || {}),
+      },
+      ipAddress: params.ip,
+      userAgent: params.userAgent,
+    });
 
     return {
-      valido: true,
-      cip: String(colegiado.NUM_COLEGIATURA || cipNormalized).trim(),
-      nombreEnmascarado,
-      especialidad: colegiado.ESPECIALIDAD || '',
-      estadoColegiatura: esVitalicio ? 'HABILITADO' : (colegiado.ESTADO_COLEGIATURA || (colegiado.HABILITADO ? 'HABILITADO' : 'NO HABILITADO')),
-      estadoColegiado: colegiado.ESTADO_COLEGIADO || 'Normal',
-      estadoColegiadoCodigo: colegiado.ESTADO_COLEGIADO_COD || '1',
-      habilitado: esVitalicio ? true : Boolean(colegiado.HABILITADO),
-      esVitalicio,
-      tipoAsociado: esVitalicio ? 'Vitalicio' : 'Ordinario',
-      tipoDocumento,
-      tipoDocumentoNombre,
+      bloqueado: debeBloquear,
+      intentosFallidos: nuevosIntentos,
+      intentosRestantes: Math.max(0, params.umbralBloqueo - nuevosIntentos),
+      bloqueadoHasta: fechaBloqueo,
+      proximaFechaStr: fechaBloqueo ? this.formatearFechaLima(fechaBloqueo) : null,
     };
   }
 
-  /**
-   * Consulta los datos de un colegiado por CIP y DNI.
-   * Si ya tiene actualizaciones registradas en APP_DB, fusiona los datos
-   * para presentar siempre la versión más reciente.
-   */
-  async consultarPorCipYDni(dto: ConsultarColegiadoDto) {
-    const cipNormalized = String(dto.cip || '').trim();
+  private async desactivarBloqueoTrasExito(cip?: string | null, identificadorHash?: string | null, motivo = 'VALIDACION_EXITOSA') {
+    const orConds: any[] = [];
+    if (cip) orConds.push({ cip: String(cip).trim() });
+    if (identificadorHash) orConds.push({ identificadorHash: String(identificadorHash).trim() });
+    if (orConds.length === 0) return;
 
-    // Regla de Seguridad: Bloqueo de 24 horas si superó 2 intentos en preguntas secretas
-    const bloqueoSeguridad = await this.verificarBloqueoSeguridad(cipNormalized);
-    if (bloqueoSeguridad && bloqueoSeguridad.bloqueado) {
-      throw new ForbiddenException({
-        statusCode: 403,
-        bloqueado: true,
-        estadoColegiado: 'BLOQUEO_INTENTOS_24H',
-        cooldown: true,
-        horasRestantes: bloqueoSeguridad.horasRestantes,
-        minutosRestantes: bloqueoSeguridad.minutosRestantes,
-        tiempoTexto: bloqueoSeguridad.tiempoTexto,
-        proximaFechaStr: bloqueoSeguridad.proximaFechaStr,
-        proximaActualizacionDisponible: bloqueoSeguridad.proximaFechaDisponible,
-        message: bloqueoSeguridad.mensaje,
-      });
+    await this.prisma.colegiadoSeguridadBloqueo.updateMany({
+      where: { activo: true, OR: orConds },
+      data: {
+        activo: false,
+        desbloqueadoAt: new Date(),
+        desbloqueadoMotivo: motivo,
+      },
+    });
+  }
+
+  // ============================================================================
+  // 3. HELPERS DE NORMALIZACIÓN Y RESOLUCIÓN DE FICHA DEL COLEGIADO (INTERNO)
+  // ============================================================================
+
+  private normalizarSexo(valor: string | null | undefined): string {
+    if (!valor) return '';
+    const v = String(valor).toUpperCase().trim();
+    if (v === '1' || v.startsWith('M')) return 'M';
+    if (v === '2' || v.startsWith('F')) return 'F';
+    return v;
+  }
+
+  private normalizarEstadoCivil(texto: string | null | undefined, codigo?: string | null): string {
+    const t = String(texto || '').toUpperCase().trim();
+    const c = String(codigo || '').toUpperCase().trim();
+    if (!t && !c) return '';
+
+    if (t.startsWith('DIV') || t.includes('DIVORCIAD') || c === '4' || c === '04' || c === 'D' || c === 'DIV') {
+      return 'Divorciado(a)';
     }
-
-    const colegiado = await this.legacyService.getColegiadoByCipAndDni(dto.cip, dto.dni);
-    if (!colegiado) {
-      throw new NotFoundException('No se encontró ningún colegiado con los datos ingresados');
+    if (t.startsWith('CAS') || t.includes('CASAD') || c === '2' || c === '02' || c === 'C' || c === 'CAS') {
+      return 'Casado(a)';
     }
-
-    const estadoVal = await this.validarEstadoColegiadoParaActualizacion(colegiado);
-    if (estadoVal.bloqueado) {
-      throw new ForbiddenException({
-        statusCode: 403,
-        bloqueado: true,
-        estadoColegiado: estadoVal.tipo,
-        message: estadoVal.mensaje,
-      });
+    if (t.startsWith('VIU') || t.includes('VIUD') || c === '3' || c === '03' || c === 'V' || c === 'VIU') {
+      return 'Viudo(a)';
     }
-
-    const cipStr = String(colegiado.NUM_COLEGIATURA || dto.cip).trim();
-    const dniStr = String(colegiado.DNI || dto.dni).trim();
-
-    // Buscar si ya tiene una actualización previa en APP_DB
-    let ultimaActualizacion: any = null;
-    try {
-      ultimaActualizacion = await this.prisma.colegiadoActualizacion.findFirst({
-        where: {
-          OR: [
-            { cip: cipStr },
-            { dni: dniStr },
-            { colegiadoId: String(colegiado.COLEGIADO_ID) },
-          ],
-        },
-        orderBy: { createdAt: 'desc' },
-      });
-    } catch (err: any) {
-      this.logger.warn(`No se pudo consultar historial en APP_DB: ${err.message}`);
+    if (t.startsWith('CONV') || t.includes('CONVIV') || t.includes('UNION') || c === '5' || c === '05') {
+      return 'Conviviente';
     }
-
-    // Regla de Seguridad Institucional: Período de bloqueo de 24 horas entre modificaciones
-    if (ultimaActualizacion) {
-      const cooldown = this.verificarCooldownActualizacion(ultimaActualizacion);
-      if (cooldown && cooldown.bloqueado) {
-        throw new ForbiddenException({
-          statusCode: 403,
-          bloqueado: true,
-          estadoColegiado: cooldown.tipo,
-          cooldown: true,
-          horasRestantes: cooldown.horasRestantes,
-          minutosRestantes: cooldown.minutosRestantes,
-          tiempoTexto: cooldown.tiempoTexto,
-          proximaFechaStr: cooldown.proximaFechaStr,
-          proximaActualizacionDisponible: cooldown.proximaFechaDisponible,
-          message: cooldown.mensaje,
-        });
-      }
+    if (t.startsWith('SOL') || t.includes('SOLTER') || c === '1' || c === '01' || c === 'S' || c === 'SOL') {
+      return 'Soltero(a)';
     }
+    return (texto || '').trim();
+  }
 
-    const nombreCompleto = [
-      colegiado.NOMBRES,
-      colegiado.APELLIDO_PATERNO,
-      colegiado.APELLIDO_MATERNO,
-    ]
+  private construirFichaColegiado(colegiado: any, ultimaActualizacion: any) {
+    const cipStr = String(colegiado.NUM_COLEGIATURA || '').trim();
+    const dniStr = String(colegiado.DNI || '').trim();
+    const nombreCompleto = [colegiado.NOMBRES, colegiado.APELLIDO_PATERNO, colegiado.APELLIDO_MATERNO]
       .filter(Boolean)
       .join(' ')
       .trim();
 
-    // Formatear fecha de nacimiento si viene de legacy
     let fechaNacimientoOriginal = '';
     if (colegiado.FECHA_NACIMIENTO) {
       try {
         fechaNacimientoOriginal = new Date(colegiado.FECHA_NACIMIENTO).toISOString().slice(0, 10);
       } catch {}
     }
-
-    // Normalizar sexo (soporta 'M', 'F', '1' (Masculino), '2' (Femenino))
-    const normalizarSexo = (valor: string | null | undefined): string => {
-      if (!valor) return '';
-      const v = String(valor).toUpperCase().trim();
-      if (v === '1' || v.startsWith('M')) return 'M';
-      if (v === '2' || v.startsWith('F')) return 'F';
-      return v;
-    };
-
-    // Normalizar estado civil a las opciones estándar del sistema:
-    // 'Soltero(a)', 'Casado(a)', 'Viudo(a)', 'Divorciado(a)', 'Conviviente'
-    const normalizarEstadoCivil = (
-      texto: string | null | undefined,
-      codigo: string | null | undefined,
-    ): string => {
-      const t = String(texto || '').toUpperCase().trim();
-      const c = String(codigo || '').toUpperCase().trim();
-      const combinado = `${t} ${c}`.trim();
-
-      if (!combinado) return '';
-
-      // Divorciado(a) - Mapea '4', '04', 'D', 'DIV', 'DIVORCIADO', 'DIVORCIADA', etc.
-      if (
-        t.startsWith('DIV') ||
-        t.includes('DIVORCIAD') ||
-        c === '4' ||
-        c === '04' ||
-        c === 'D' ||
-        c === 'DIV'
-      ) {
-        return 'Divorciado(a)';
-      }
-
-      // Casado(a)
-      if (
-        t.startsWith('CAS') ||
-        t.includes('CASAD') ||
-        c === '2' ||
-        c === '02' ||
-        c === 'C' ||
-        c === 'CAS'
-      ) {
-        return 'Casado(a)';
-      }
-
-      // Viudo(a)
-      if (
-        t.startsWith('VIU') ||
-        t.includes('VIUD') ||
-        c === '3' ||
-        c === '03' ||
-        c === 'V' ||
-        c === 'VIU'
-      ) {
-        return 'Viudo(a)';
-      }
-
-      // Conviviente
-      if (
-        t.startsWith('CONV') ||
-        t.includes('CONVIV') ||
-        t.includes('UNION') ||
-        c === '5' ||
-        c === '05'
-      ) {
-        return 'Conviviente';
-      }
-
-      // Soltero(a)
-      if (
-        t.startsWith('SOL') ||
-        t.includes('SOLTER') ||
-        c === '1' ||
-        c === '01' ||
-        c === 'S' ||
-        c === 'SOL'
-      ) {
-        return 'Soltero(a)';
-      }
-
-      return (texto || '').trim();
-    };
 
     const esVitalicio = String(colegiado.TIPO_ASOCIADO_COD || '').trim() === '2';
     const tipoDocCod = String(colegiado.TIPO_DOC_COD || '').trim();
@@ -667,41 +595,70 @@ export class ActualizacionDatosService {
       apellidoMaterno: colegiado.APELLIDO_MATERNO || '',
       nombreCompleto,
       especialidad: colegiado.ESPECIALIDAD || '',
-      estadoColegiatura: esVitalicio ? 'HABILITADO' : (colegiado.ESTADO_COLEGIATURA || (colegiado.HABILITADO ? 'HABILITADO' : 'NO HABILITADO')),
+      estadoColegiatura: esVitalicio
+        ? 'HABILITADO'
+        : colegiado.ESTADO_COLEGIATURA || (colegiado.HABILITADO ? 'HABILITADO' : 'NO HABILITADO'),
       estadoColegiado: colegiado.ESTADO_COLEGIADO || 'Normal',
       estadoColegiadoCodigo: colegiado.ESTADO_COLEGIADO_COD || '1',
       habilitado: esVitalicio ? true : Boolean(colegiado.HABILITADO),
       fechaUltimoPago: esVitalicio
         ? null
-        : (colegiado.FECHA_ULTIMO_PAGO ? new Date(colegiado.FECHA_ULTIMO_PAGO).toISOString().slice(0, 10) : null),
+        : colegiado.FECHA_ULTIMO_PAGO
+        ? new Date(colegiado.FECHA_ULTIMO_PAGO).toISOString().slice(0, 10)
+        : null,
       fechaHabilitado: esVitalicio
         ? null
-        : (colegiado.FECHA_HABILITADO ? new Date(colegiado.FECHA_HABILITADO).toISOString().slice(0, 10) : null),
+        : colegiado.FECHA_HABILITADO
+        ? new Date(colegiado.FECHA_HABILITADO).toISOString().slice(0, 10)
+        : null,
       fechaIngreso: colegiado.FECHA_INGRESO ? new Date(colegiado.FECHA_INGRESO).toISOString().slice(0, 10) : null,
-      // Datos editables (priorizan la última actualización en APP_DB)
       email: ultimaActualizacion?.emailNuevo ?? colegiado.EMAIL ?? '',
       celular: ultimaActualizacion?.celularNuevo ?? colegiado.TELEFONO ?? '',
       fechaNacimiento: ultimaActualizacion?.fechaNacimientoNuevo ?? fechaNacimientoOriginal,
-      sexo: normalizarSexo(ultimaActualizacion?.sexoNuevo ?? colegiado.SEXO),
+      sexo: this.normalizarSexo(ultimaActualizacion?.sexoNuevo ?? colegiado.SEXO),
       direccion: ultimaActualizacion?.direccionNuevo ?? colegiado.DIRECCION ?? '',
       departamento: ultimaActualizacion?.departamentoNuevo ?? colegiado.DEPARTAMENTO ?? '',
       provincia: ultimaActualizacion?.provinciaNuevo ?? colegiado.PROVINCIA ?? '',
       distrito: ultimaActualizacion?.distritoNuevo ?? colegiado.DISTRITO ?? '',
       referencia: ultimaActualizacion?.referenciaNuevo ?? colegiado.REFERENCIA ?? '',
-      estadoCivil:
-        ultimaActualizacion?.estadoCivilNuevo
-          ? normalizarEstadoCivil(ultimaActualizacion.estadoCivilNuevo, null)
-          : normalizarEstadoCivil(colegiado.ESTADO_CIVIL, colegiado.ESTADO_CIVIL_COD),
+      estadoCivil: ultimaActualizacion?.estadoCivilNuevo
+        ? this.normalizarEstadoCivil(ultimaActualizacion.estadoCivilNuevo, null)
+        : this.normalizarEstadoCivil(colegiado.ESTADO_CIVIL, colegiado.ESTADO_CIVIL_COD),
       estadoCivilCodigo: colegiado.ESTADO_CIVIL_COD ? String(colegiado.ESTADO_CIVIL_COD).trim() : '',
-      // Metadatos de actualización
       tieneActualizacionPrevia: Boolean(ultimaActualizacion),
       ultimaActualizacionFecha: ultimaActualizacion?.createdAt || null,
     };
   }
 
-  /**
-   * Catálogos para el formulario de actualización (Ubigeos y Estados Civiles)
-   */
+  private async obtenerUltimaActualizacionAplicada(cip: string, dni?: string, colegiadoId?: string) {
+    const orConds: any[] = [{ cip }];
+    if (dni) orConds.push({ dni });
+    if (colegiadoId) orConds.push({ colegiadoId });
+
+    return this.prisma.colegiadoActualizacion.findFirst({
+      where: {
+        OR: orConds,
+        estadoRevision: { in: ['NO_REQUIERE', 'APROBADA'] },
+        estado: { notIn: ['ERROR_SINCRONIZACION', 'RECHAZADO'] },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  private async obtenerSolicitudPendienteRevision(cip: string) {
+    return this.prisma.colegiadoActualizacion.findFirst({
+      where: {
+        cip,
+        estadoRevision: 'PENDIENTE',
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  // ============================================================================
+  // 4. FLUJO PÚBLICO SEGURO EN 4 ETAPAS (CAPTCHA -> PREGUNTAS -> EDICIÓN -> OTP)
+  // ============================================================================
+
   async obtenerCatalogos() {
     const ubigeos = await this.legacyService.getUbigeosCatalog();
     const estadosCiviles = [
@@ -711,29 +668,657 @@ export class ActualizacionDatosService {
       { codigo: '4', nombre: 'Divorciado(a)' },
       { codigo: '5', nombre: 'Conviviente' },
     ];
+    return { ubigeos, estadosCiviles };
+  }
+
+  /**
+   * Etapa 0: Genera un CAPTCHA SVG en servidor (sin exponer el texto plano al cliente).
+   */
+  async generarCaptcha(ip: string) {
+    const { codigo, svgDataUri } = generarCaptchaSvg(5);
+    const retoId = generarTokenOpaco(16);
+    const codigoHash = hashSeguro(`${retoId}:${codigo.toUpperCase()}`, this.getHmacSecret());
+    const expiresAt = new Date(Date.now() + CAPTCHA_TTL_MS);
+
+    await this.prisma.actualizacionCaptchaReto.create({
+      data: {
+        retoId,
+        codigoHash,
+        usado: false,
+        expiresAt,
+        ipAddress: ip.slice(0, 45),
+      },
+    });
+
+    // Purga oportunista de retos expirados (> 15 min)
+    this.prisma.actualizacionCaptchaReto
+      .deleteMany({
+        where: { expiresAt: { lt: new Date(Date.now() - 15 * 60 * 1000) } },
+      })
+      .catch(() => {});
+
     return {
-      ubigeos,
-      estadosCiviles,
+      captchaId: retoId,
+      svgDataUri,
+      expiraEnSegundos: Math.floor(CAPTCHA_TTL_MS / 1000),
+    };
+  }
+
+  private async consumirCaptchaServidor(captchaId: string, captchaCode: string) {
+    const reto = await this.prisma.actualizacionCaptchaReto.findUnique({
+      where: { retoId: captchaId },
+    });
+
+    if (!reto || reto.usado || new Date(reto.expiresAt).getTime() <= Date.now()) {
+      throw new BadRequestException({
+        statusCode: 400,
+        codigoError: 'CAPTCHA_INVALIDO',
+        message: 'El código de seguridad ha expirado o ya fue utilizado. Genere uno nuevo e intente nuevamente.',
+      });
+    }
+
+    // Marcar como usado inmediatamente (un solo uso, evita replay y fuerza bruta sobre el mismo reto)
+    await this.prisma.actualizacionCaptchaReto.update({
+      where: { id: reto.id },
+      data: { usado: true },
+    });
+
+    const expectedHash = hashSeguro(`${captchaId}:${captchaCode.trim().toUpperCase()}`, this.getHmacSecret());
+    if (!compararHashConstante(reto.codigoHash, expectedHash)) {
+      throw new BadRequestException({
+        statusCode: 400,
+        codigoError: 'CAPTCHA_INCORRECTO',
+        message: 'El código de seguridad ingresado es incorrecto. Se ha generado un nuevo código.',
+      });
+    }
+  }
+
+  /**
+   * PASO 1: Identificación con CIP + DNI + CAPTCHA generado y validado en servidor.
+   * - Verifica bloqueo 24h fail-closed.
+   * - Valida coincidencia exacta de CIP y DNI en tiempo constante (HMAC).
+   * - Devuelve únicamente el correo registrado ENMASCARADO y un sessionToken opaco
+   *   (sin exponer nombre completo, correo en texto plano ni datos sensibles).
+   */
+  async identificarColegiado(dto: IdentificarColegiadoDto, ip: string, userAgent: string) {
+    // 1. Validar CAPTCHA generado en servidor (un solo uso)
+    await this.consumirCaptchaServidor(dto.captchaId, dto.captchaCode);
+
+    const cip = String(dto.cip || '').trim();
+    const dni = String(dto.dni || '').trim();
+    const secret = this.getHmacSecret();
+
+    // 2. Verificar bloqueo 24h por CIP (fail-closed)
+    const bloqueo = await this.verificarBloqueoSeguridad(cip);
+    if (bloqueo?.bloqueado) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: 'BLOQUEO_SEGURIDAD_24H',
+        message: bloqueo.mensaje,
+        horasRestantes: bloqueo.horasRestantes,
+        desbloqueoEn: bloqueo.desbloqueoEn,
+      });
+    }
+
+    // 3. Consultar padrón legado (solo lectura) y verificar coincidencia exacta de DNI
+    let colegiado: any = null;
+    try {
+      colegiado = await this.legacyService.getColegiadoByNumero(cip);
+    } catch {
+      colegiado = null;
+    }
+
+    const dniReal = String(colegiado?.DNI || '').trim();
+    const dniIngresadoHash = hashSeguro(`DNI:${dni}`, secret);
+    const dniRealHash = dniReal ? hashSeguro(`DNI:${dniReal}`, secret) : null;
+    const dniCoincide = Boolean(colegiado && dniReal && compararHashConstante(dniIngresadoHash, dniRealHash));
+
+    if (!dniCoincide) {
+      await this.registrarFalloSeguridadInterno({
+        cip,
+        ip,
+        userAgent,
+        motivo: 'FALLO_IDENTIFICACION',
+        umbralBloqueo: MAX_INTENTOS_AUTH_FALLIDOS,
+        detalleInterno: { existeCip: Boolean(colegiado) },
+      });
+      throw new UnauthorizedException({
+        statusCode: 401,
+        codigoError: 'CREDENCIALES_INVALIDAS',
+        message: 'No se pudo validar su identidad con el número de CIP y DNI ingresados.',
+      });
+    }
+
+    const cipStr = String(colegiado.NUM_COLEGIATURA || cip).trim();
+
+    // 4. Verificar estado registral (FALLECIDO / TEMPORAL / TRANSFERIDO)
+    const estadoVal = await this.validarEstadoColegiadoParaActualizacion(colegiado);
+    if (estadoVal.bloqueado) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: `ESTADO_${estadoVal.tipo}`,
+        message: estadoVal.mensaje,
+      });
+    }
+
+    // 5. Verificar solicitud pendiente de revisión administrativa
+    const pendienteRev = await this.obtenerSolicitudPendienteRevision(cipStr);
+    if (pendienteRev) {
+      throw new ConflictException({
+        statusCode: 409,
+        codigoError: 'PENDIENTE_REVISION',
+        message:
+          'Ya existe una solicitud de actualización en revisión administrativa para su expediente. Por favor espere la resolución o comuníquese con Mesa de Partes.',
+      });
+    }
+
+    // 6. Verificar cooldown de 24h tras actualización reciente
+    const ultimaAct = await this.obtenerUltimaActualizacionAplicada(
+      cipStr,
+      dniReal,
+      String(colegiado.COLEGIADO_ID),
+    );
+    const cooldown = this.verificarCooldownActualizacion(ultimaAct);
+    if (cooldown?.bloqueado) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: 'COOLDOWN_24H',
+        message: cooldown.mensaje,
+        horasRestantes: cooldown.horasRestantes,
+        proximaFechaPermitida: cooldown.proximaFechaDisponible,
+      });
+    }
+
+    const ficha = this.construirFichaColegiado(colegiado, ultimaAct);
+    const politica = await this.obtenerPoliticaPrivacidadActiva();
+    const correoVigente = String(ficha.email || '').trim().toLowerCase();
+
+    if (!correoVigente || !correoVigente.includes('@')) {
+      throw new BadRequestException({
+        statusCode: 400,
+        codigoError: 'SIN_CORREO_REGISTRADO',
+        message: `Su ficha colegial no cuenta con un correo electrónico válido registrado para enviar el código de verificación. Solicite el registro de su correo en Mesa de Partes o escribiendo a ${politica.canalArcoEmail}.`,
+      });
+    }
+
+    // 7. Invalidar sesiones de autenticación previas pendientes de este CIP
+    await this.prisma.actualizacionSesion.updateMany({
+      where: {
+        cip: cipStr,
+        estado: { in: ['IDENTIFICADO_PENDIENTE_ENVIO_OTP', 'AUTH_OTP_PENDIENTE'] },
+      },
+      data: { estado: 'EXPIRADA', otpHash: null },
+    });
+
+    // Purga oportunista de sesiones expiradas (> 2h)
+    this.prisma.actualizacionSesion
+      .deleteMany({
+        where: { expiresAt: { lt: new Date(Date.now() - 2 * 60 * 60 * 1000) } },
+      })
+      .catch(() => {});
+
+    const sessionToken = generarTokenOpaco(32);
+    const tokenHash = hashSeguro(sessionToken, secret);
+    const identificadorHash = hashSeguro(`EMAIL:${correoVigente}`, secret);
+    const expiresAt = new Date(Date.now() + AUTH_OTP_TTL_MS);
+
+    await this.prisma.actualizacionSesion.create({
+      data: {
+        tokenHash,
+        canalAuth: 'EMAIL',
+        identificadorHash,
+        colegiadoId: ficha.colegiadoId,
+        cip: cipStr,
+        dniHash: dniRealHash,
+        estado: 'IDENTIFICADO_PENDIENTE_ENVIO_OTP',
+        otpDestino: correoVigente,
+        otpIntentos: 0,
+        expiresAt,
+        ipAddress: ip.slice(0, 45),
+        userAgent: userAgent.slice(0, 500),
+      },
+    });
+
+    await this.auditService.log({
+      userId: PORTAL_COLEGIADOS_SYSTEM_USER_ID,
+      action: 'CREATE',
+      entity: 'colegiado_actualizacion',
+      entityId: cipStr,
+      changes: {
+        subAction: 'AUTH_IDENTIFICACION_OK',
+        correoEnmascarado: enmascararCorreo(correoVigente),
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return {
+      success: true,
+      sessionToken,
+      correoEnmascarado: enmascararCorreo(correoVigente),
+      expiraEnSegundos: AUTH_OTP_TTL_MINUTOS * 60,
+      message: 'Identidad verificada. Confirme el envío del código de verificación a su correo registrado.',
     };
   }
 
   /**
-   * Registra una actualización de datos del colegiado en APP_DB.
-   * Guarda historial inmutable para auditoría y reporte administrativo.
+   * PASO 2: Genera y envía el código OTP de 6 dígitos (validez estricta de 5 minutos)
+   * al correo registrado vinculado a la sesión identificada.
    */
-  async actualizarDatos(dto: ActualizarDatosColegiadoDto, ip?: string, userAgent?: string) {
-    // 1. Validar que el colegiado existe con CIP y DNI
-    const datosActuales = await this.consultarPorCipYDni({ cip: dto.cip, dni: dto.dni });
+  async enviarCodigoAuth(dto: EnviarCodigoAuthDto, ip: string, userAgent: string) {
+    const sesion = await this.obtenerSesionActiva(dto.sessionToken, [
+      'IDENTIFICADO_PENDIENTE_ENVIO_OTP',
+      'AUTH_OTP_PENDIENTE',
+    ]);
 
-    // 2. Normalizar valores nuevos
+    if (!sesion.cip || !sesion.otpDestino) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: 'ACCESO_DENEGADO_REINICIAR',
+        message: 'La sesión no es válida. Por seguridad, inicie el proceso nuevamente.',
+      });
+    }
+
+    // Verificar bloqueo 24h (fail-closed)
+    const bloqueo = await this.verificarBloqueoSeguridad(sesion.cip, sesion.identificadorHash);
+    if (bloqueo?.bloqueado) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: 'BLOQUEO_SEGURIDAD_24H',
+        message: bloqueo.mensaje,
+      });
+    }
+
+    // Cooldown de 60s si ya se envió un código en esta sesión
+    if (sesion.otpEnviadoAt) {
+      const elapsed = Date.now() - new Date(sesion.otpEnviadoAt).getTime();
+      if (elapsed < OTP_REENVIO_COOLDOWN_MS) {
+        const faltan = Math.ceil((OTP_REENVIO_COOLDOWN_MS - elapsed) / 1000);
+        throw new BadRequestException(`Por seguridad, espere ${faltan} segundos antes de solicitar un nuevo código.`);
+      }
+    }
+
+    // Límite de 3 códigos enviados en los últimos 15 minutos por CIP
+    const hace15Min = new Date(Date.now() - 15 * 60 * 1000);
+    const enviosRecientes = await this.prisma.actualizacionSesion.count({
+      where: {
+        cip: sesion.cip,
+        otpEnviadoAt: { gte: hace15Min },
+      },
+    });
+
+    if (enviosRecientes >= MAX_CODIGOS_POR_15_MIN) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        message: 'Ha alcanzado el límite temporal de solicitudes de código. Intente nuevamente en 15 minutos.',
+      });
+    }
+
+    const colegiado = await this.legacyService.getColegiadoByNumero(sesion.cip);
+    const ultimaAct = await this.obtenerUltimaActualizacionAplicada(
+      sesion.cip,
+      undefined,
+      sesion.colegiadoId || undefined,
+    );
+    const ficha = this.construirFichaColegiado(colegiado, ultimaAct);
+    const politica = await this.obtenerPoliticaPrivacidadActiva();
+
+    const codigoOtp = generarCodigoOtp();
+    const otpHash = hashSeguro(`${sesion.id}:${codigoOtp}`, this.getHmacSecret());
+    const otpExpiraEn = new Date(Date.now() + AUTH_OTP_TTL_MS);
+
+    await this.prisma.actualizacionSesion.update({
+      where: { id: sesion.id },
+      data: {
+        estado: 'AUTH_OTP_PENDIENTE',
+        otpHash,
+        otpIntentos: 0,
+        otpEnviadoAt: new Date(),
+        otpExpiraEn,
+        expiresAt: otpExpiraEn,
+      },
+    });
+
+    const envio = await this.emailService.enviarCodigoOtp({
+      cip: sesion.cip,
+      nombres: ficha.nombreCompleto,
+      destino: sesion.otpDestino,
+      codigoOtp,
+      expiraMinutos: AUTH_OTP_TTL_MINUTOS,
+      canalArcoEmail: politica.canalArcoEmail,
+    });
+
+    if (!envio.sent) {
+      await this.prisma.actualizacionSesion.update({
+        where: { id: sesion.id },
+        data: { estado: 'EXPIRADA', otpHash: null },
+      });
+      throw new ServiceUnavailableException(
+        'No se pudo despachar el código de verificación por correo en este momento. Intente nuevamente más tarde.',
+      );
+    }
+
+    await this.auditService.log({
+      userId: PORTAL_COLEGIADOS_SYSTEM_USER_ID,
+      action: 'UPDATE',
+      entity: 'colegiado_actualizacion',
+      entityId: sesion.cip,
+      changes: {
+        subAction: 'AUTH_OTP_ENVIADO',
+        correoEnmascarado: enmascararCorreo(sesion.otpDestino),
+        simulado: envio.simulated,
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return {
+      success: true,
+      correoEnmascarado: enmascararCorreo(sesion.otpDestino),
+      expiraEnSegundos: AUTH_OTP_TTL_MINUTOS * 60,
+      simulado: envio.simulated,
+      message: `Hemos enviado un código de verificación de 6 dígitos a ${enmascararCorreo(sesion.otpDestino)}, válido estrictamente por 5 minutos.`,
+    };
+  }
+
+  /**
+   * PASO 2: Valida el código OTP de 6 dígitos (estricto <= 5 min, máx 3 intentos).
+   * Si es válido, genera preguntas en servidor (incluyendo Dirección y Fecha de último pago)
+   * y devuelve ÚNICAMENTE la Pregunta #1 (sin respuestas ni PII).
+   */
+  async validarCodigoCorreo(dto: ValidarCodigoCorreoDto, ip: string, userAgent: string) {
+    const tokenHash = hashSeguro(dto.sessionToken, this.getHmacSecret());
+    const sesion = await this.prisma.actualizacionSesion.findUnique({ where: { tokenHash } });
+
+    const denegarGenerico: () => never = () => {
+      throw new UnauthorizedException({
+        statusCode: 401,
+        codigoError: 'CODIGO_INVALIDO',
+        message: 'No fue posible validar el acceso. Verifique el código o solicite uno nuevo.',
+      });
+    };
+
+    if (!sesion || sesion.estado !== 'AUTH_OTP_PENDIENTE') {
+      return denegarGenerico();
+    }
+
+    if (!sesion.otpExpiraEn || new Date(sesion.otpExpiraEn).getTime() <= Date.now()) {
+      await this.prisma.actualizacionSesion.update({
+        where: { id: sesion.id },
+        data: { estado: 'EXPIRADA', otpHash: null },
+      });
+      await this.auditService.log({
+        userId: PORTAL_COLEGIADOS_SYSTEM_USER_ID,
+        action: 'UPDATE',
+        entity: 'colegiado_seguridad_bloqueo',
+        entityId: sesion.cip || sesion.identificadorHash?.slice(0, 32) || 'unknown',
+        changes: { subAction: 'AUTH_OTP_EXPIRADO', cip: sesion.cip },
+        ipAddress: ip,
+        userAgent,
+      });
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: 'OTP_EXPIRADO',
+        message: 'El código de verificación ha expirado (validez máxima de 5 minutos). Solicite un nuevo código.',
+      });
+    }
+
+    // Si es sesión dummy o hash no coincide -> registrar intento fallido y responder genérico
+    const candidateHash = hashSeguro(`${sesion.id}:${dto.codigoOtp.trim()}`, this.getHmacSecret());
+    const esValido = Boolean(sesion.colegiadoId && sesion.cip && sesion.otpHash && compararHashConstante(sesion.otpHash, candidateHash));
+
+    if (!esValido) {
+      const nuevosIntentos = sesion.otpIntentos + 1;
+      const excedio = nuevosIntentos >= MAX_INTENTOS_OTP;
+
+      await this.prisma.actualizacionSesion.update({
+        where: { id: sesion.id },
+        data: {
+          otpIntentos: nuevosIntentos,
+          estado: excedio ? 'DENEGADA' : 'AUTH_OTP_PENDIENTE',
+          otpHash: excedio ? null : sesion.otpHash,
+        },
+      });
+
+      await this.registrarFalloSeguridadInterno({
+        cip: sesion.cip,
+        identificadorHash: sesion.identificadorHash,
+        ip,
+        userAgent,
+        motivo: 'EXCESO_INTENTOS_OTP',
+        umbralBloqueo: MAX_INTENTOS_AUTH_FALLIDOS,
+        detalleInterno: { intentoSesion: nuevosIntentos, sesionDummy: !sesion.colegiadoId },
+      });
+
+      if (excedio) {
+        throw new ForbiddenException({
+          statusCode: 403,
+          codigoError: 'ACCESO_DENEGADO_REINICIAR',
+          message: 'No fue posible validar el acceso. Por seguridad, debe iniciar el proceso nuevamente solicitando un nuevo código.',
+        });
+      }
+      denegarGenerico();
+    }
+
+    // OTP válido: invalidarlo inmediatamente (un solo uso) y generar preguntas secuenciales en servidor
+    const colegiado = await this.legacyService.getColegiadoByNumero(sesion.cip!);
+    const ultimaAct = await this.obtenerUltimaActualizacionAplicada(sesion.cip!, undefined, sesion.colegiadoId || undefined);
+    const ficha = this.construirFichaColegiado(colegiado, ultimaAct);
+
+    const { completas, publicas } = generarPreguntasSeguridadServidor({
+      direccion: ficha.direccion,
+      referencia: ficha.referencia,
+      celular: ficha.celular,
+      fechaUltimoPago: ficha.fechaUltimoPago,
+      fechaNacimiento: ficha.fechaNacimiento,
+      esVitalicio: ficha.esVitalicio,
+      distrito: ficha.distrito,
+      estadoCivil: ficha.estadoCivil,
+    });
+
+    if (completas.length === 0) {
+      await this.prisma.actualizacionSesion.update({
+        where: { id: sesion.id },
+        data: { estado: 'DENEGADA', otpHash: null },
+      });
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: 'DATOS_INSUFICIENTES_VALIDACION',
+        message:
+          'Su ficha no cuenta con suficientes datos privados registrados para completar la verificación en línea. Acérquese a Mesa de Partes para actualizar su expediente.',
+      });
+    }
+
+    const expiraPreguntas = new Date(Date.now() + SESION_PREGUNTAS_TTL_MS);
+    await this.prisma.actualizacionSesion.update({
+      where: { id: sesion.id },
+      data: {
+        estado: 'PREGUNTAS_EN_CURSO',
+        otpHash: null,
+        preguntasJson: JSON.stringify(completas),
+        preguntaActualIdx: 0,
+        expiresAt: expiraPreguntas,
+      },
+    });
+
+    return {
+      validado: true,
+      preguntaActual: 1,
+      totalPreguntas: publicas.length,
+      expiraEnSegundos: Math.floor(SESION_PREGUNTAS_TTL_MS / 1000),
+      pregunta: publicas[0],
+    };
+  }
+
+  /**
+   * PASO 3: Responde preguntas de seguridad UNA POR UNA en el servidor.
+   * - Coincidencia exacta contra los datos guardados en BD.
+   * - Si se equivoca en CUALQUIERA: deniega genéricamente, invalida la sesión (DENEGADA),
+   *   registra intento fallido y obliga a reiniciar desde el Paso 1 (nuevo código).
+   */
+  async responderPregunta(dto: ResponderPreguntaDto, ip: string, userAgent: string) {
+    const sesion = await this.obtenerSesionActiva(dto.sessionToken, ['PREGUNTAS_EN_CURSO']);
+    if (!sesion.cip) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: 'ACCESO_DENEGADO_REINICIAR',
+        message: 'No fue posible validar su identidad. Por seguridad, debe iniciar el proceso nuevamente.',
+      });
+    }
+
+    let preguntasGuardadas: PreguntaSeguridadCompleta[] = [];
+    try {
+      preguntasGuardadas = JSON.parse(sesion.preguntasJson || '[]');
+    } catch {
+      preguntasGuardadas = [];
+    }
+
+    const idxActual = Number(sesion.preguntaActualIdx || 0);
+    const preguntaActual = preguntasGuardadas[idxActual];
+    if (!preguntaActual) {
+      await this.prisma.actualizacionSesion.update({
+        where: { id: sesion.id },
+        data: { estado: 'DENEGADA', preguntasJson: null },
+      });
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: 'ACCESO_DENEGADO_REINICIAR',
+        message: 'No fue posible validar su identidad. Por seguridad, debe iniciar el proceso nuevamente.',
+      });
+    }
+
+    const normalizar = (v: string) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const coincide = normalizar(dto.respuesta) === normalizar(preguntaActual.respuestaCorrecta);
+
+    if (!coincide) {
+      // Regla estricta: cualquier error invalida toda la sesión y obliga a reiniciar desde Paso 1
+      await this.prisma.actualizacionSesion.update({
+        where: { id: sesion.id },
+        data: {
+          estado: 'DENEGADA',
+          preguntasJson: null,
+          intentosPreguntas: sesion.intentosPreguntas + 1,
+        },
+      });
+
+      await this.registrarFalloSeguridadInterno({
+        cip: sesion.cip,
+        identificadorHash: sesion.identificadorHash,
+        ip,
+        userAgent,
+        motivo: 'EXCESO_INTENTOS_PREGUNTAS',
+        umbralBloqueo: MAX_SESIONES_PREGUNTAS_FALLIDAS_24H,
+        detalleInterno: { preguntaIdxFallida: idxActual + 1 },
+      });
+
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: 'ACCESO_DENEGADO_REINICIAR',
+        message:
+          'No fue posible validar su identidad. Por motivos de seguridad, debe iniciar el proceso nuevamente solicitando un nuevo código.',
+      });
+    }
+
+    const siguienteIdx = idxActual + 1;
+    if (siguienteIdx < preguntasGuardadas.length) {
+      await this.prisma.actualizacionSesion.update({
+        where: { id: sesion.id },
+        data: { preguntaActualIdx: siguienteIdx },
+      });
+
+      const sig = preguntasGuardadas[siguienteIdx];
+      return {
+        completado: false,
+        preguntaActual: siguienteIdx + 1,
+        totalPreguntas: preguntasGuardadas.length,
+        pregunta: {
+          id: sig.id,
+          enunciado: sig.enunciado,
+          opciones: sig.opciones,
+        },
+      };
+    }
+
+    // Todas las preguntas fueron respondidas correctamente -> abrir ventana estricta de 180s
+    await this.desactivarBloqueoTrasExito(sesion.cip, sesion.identificadorHash, 'VALIDACION_PREGUNTAS_EXITOSA');
+
+    const colegiado = await this.legacyService.getColegiadoByNumero(sesion.cip);
+    const ultimaAct = await this.obtenerUltimaActualizacionAplicada(sesion.cip, undefined, sesion.colegiadoId || undefined);
+    const ficha = this.construirFichaColegiado(colegiado, ultimaAct);
+
+    const nuevaExpiracion = new Date(Date.now() + SESION_EDICION_TTL_MS);
+    await this.prisma.actualizacionSesion.update({
+      where: { id: sesion.id },
+      data: {
+        estado: 'VERIFICADA',
+        expiresAt: nuevaExpiracion,
+        preguntasJson: null,
+      },
+    });
+
+    const tieneCorreoPrevio = Boolean(ficha.email && ficha.email.includes('@'));
+    return {
+      completado: true,
+      segundosRestantes: SESION_EDICION_TTL_SEGUNDOS,
+      expiraEn: nuevaExpiracion.toISOString(),
+      tieneCorreoPrevio,
+      emailAnteriorEnmascarado: tieneCorreoPrevio ? enmascararCorreo(ficha.email) : '',
+      colegiado: ficha,
+    };
+  }
+
+  private async obtenerSesionActiva(sessionToken: string, estadosPermitidos: string[]) {
+    const tokenHash = hashSeguro(sessionToken, this.getHmacSecret());
+    const sesion = await this.prisma.actualizacionSesion.findUnique({
+      where: { tokenHash },
+    });
+
+    if (!sesion) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: 'SESION_INVALIDA',
+        message: 'La sesión de actualización no es válida. Por favor inicie el proceso nuevamente.',
+      });
+    }
+
+    if (new Date(sesion.expiresAt).getTime() <= Date.now()) {
+      await this.prisma.actualizacionSesion.update({
+        where: { id: sesion.id },
+        data: { estado: 'EXPIRADA' },
+      });
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: 'SESION_EXPIRADA',
+        message: 'El tiempo límite de la sesión ha expirado por seguridad. Por favor inicie nuevamente.',
+      });
+    }
+
+    if (!estadosPermitidos.includes(sesion.estado)) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: 'ESTADO_SESION_INVALIDO',
+        message: 'Debe completar los pasos previos de verificación antes de continuar.',
+      });
+    }
+
+    return sesion;
+  }
+
+  private validarYNormalizarPayload(dto: SolicitarActualizacionDto, datosActuales: any) {
     const emailNuevo = dto.email.trim().toLowerCase();
     const celularNuevo = dto.celular.trim().replace(/\s+/g, '');
     const fechaNacimientoNuevo = dto.fechaNacimiento ? dto.fechaNacimiento.trim().slice(0, 10) : null;
-    const sexoNuevo = dto.sexo ? (dto.sexo.toUpperCase().startsWith('M') || dto.sexo === '1' ? 'M' : 'F') : null;
+    const sexoNuevo = dto.sexo
+      ? dto.sexo.toUpperCase().startsWith('M') || dto.sexo === '1'
+        ? 'M'
+        : 'F'
+      : null;
 
-    // Validación estricta de correo (evitar correos de prueba o ficticios)
     if (process.env.NODE_ENV !== 'test') {
-      const dominiosProhibidos = ['test.com', 'prueba.com', 'ejemplo.com', 'fake.com', 'correo.com', 'yopmail.com', 'mailinator.com', 'tempmail.com', 'asdf.com'];
+      const dominiosProhibidos = [
+        'test.com', 'prueba.com', 'ejemplo.com', 'fake.com', 'correo.com',
+        'yopmail.com', 'mailinator.com', 'tempmail.com', 'asdf.com',
+      ];
       const usuariosProhibidos = ['test', 'prueba', 'fake', 'asdf', 'correo', 'email', 'usuario', 'admin'];
       const [uPart, dPart] = emailNuevo.split('@');
       if (dominiosProhibidos.includes(dPart) || usuariosProhibidos.includes(uPart)) {
@@ -741,19 +1326,22 @@ export class ActualizacionDatosService {
       }
     }
 
-    // Validación estricta de celular (evitar números de prueba o ficticios)
     const digitosCel = celularNuevo.replace(/\D/g, '');
+    const digitosSin51 = digitosCel.startsWith('51') && digitosCel.length === 11 ? digitosCel.slice(2) : digitosCel;
     const telefonosPrueba = [
       '999999999', '911111111', '900000000', '922222222', '933333333',
       '944444444', '955555555', '966666666', '977777777', '988888888',
       '987654321', '987654320', '912345678', '923456789', '901234567',
       '987987987', '912912912', '909090909', '989898989', '900000001',
     ];
-    if (telefonosPrueba.includes(digitosCel)) {
+    if (telefonosPrueba.includes(digitosSin51) || telefonosPrueba.includes(digitosCel)) {
       throw new BadRequestException('El número de celular ingresado es un número de prueba no permitido.');
     }
 
-    // Validación de coherencia de fechas: Nacimiento vs Colegiatura
+    if (celularNuevo.startsWith('+51') && (digitosSin51.length !== 9 || !digitosSin51.startsWith('9'))) {
+      throw new BadRequestException('Para Perú (+51), el número celular debe tener 9 dígitos e iniciar con 9.');
+    }
+
     if (fechaNacimientoNuevo && datosActuales.fechaIngreso) {
       const fNac = new Date(`${fechaNacimientoNuevo}T00:00:00`);
       const fCol = new Date(`${datosActuales.fechaIngreso}T00:00:00`);
@@ -773,160 +1361,609 @@ export class ActualizacionDatosService {
         }
       }
     }
+
     const direccionNuevo = dto.direccion ? dto.direccion.trim() : null;
     const departamentoNuevo = dto.departamento ? dto.departamento.trim().toUpperCase() : null;
     const provinciaNuevo = dto.provincia ? dto.provincia.trim().toUpperCase() : null;
     const distritoNuevo = dto.distrito ? dto.distrito.trim().toUpperCase() : null;
     const referenciaNuevo = dto.referencia ? dto.referencia.trim() : null;
-    const ecNorm = dto.estadoCivil ? dto.estadoCivil.trim() : null;
-    const estadoCivilNuevo = ecNorm
-      ? ecNorm.toUpperCase().startsWith('DIV') || ecNorm === '4' || ecNorm === 'D'
-        ? 'Divorciado(a)'
-        : ecNorm.toUpperCase().startsWith('CAS') || ecNorm === '2' || ecNorm === 'C'
-        ? 'Casado(a)'
-        : ecNorm.toUpperCase().startsWith('VIU') || ecNorm === '3' || ecNorm === 'V'
-        ? 'Viudo(a)'
-        : ecNorm.toUpperCase().startsWith('CONV') || ecNorm === '5'
-        ? 'Conviviente'
-        : ecNorm.toUpperCase().startsWith('SOL') || ecNorm === '1' || ecNorm === 'S'
-        ? 'Soltero(a)'
-        : ecNorm
-      : null;
+    const estadoCivilNuevo = dto.estadoCivil ? this.normalizarEstadoCivil(dto.estadoCivil, null) : null;
 
-    // 3. Actualizar directamente en la base de datos principal (TPersona y TPersonaNatural)
-    // Permite que los cambios se reflejen inmediatamente en todo el sistema CIP
-    await this.legacyService.actualizarDatosColegiado(datosActuales.cip, {
-      email: emailNuevo,
-      celular: celularNuevo,
-      fechaNacimiento: fechaNacimientoNuevo,
-      sexo: sexoNuevo,
-      direccion: direccionNuevo,
-      referencia: referenciaNuevo,
-      departamento: departamentoNuevo,
-      provincia: provinciaNuevo,
-      distrito: distritoNuevo,
-      estadoCivil: estadoCivilNuevo,
-    });
+    return {
+      emailNuevo,
+      celularNuevo,
+      fechaNacimientoNuevo,
+      sexoNuevo,
+      direccionNuevo,
+      departamentoNuevo,
+      provinciaNuevo,
+      distritoNuevo,
+      referenciaNuevo,
+      estadoCivilNuevo,
+      consienteComunicacionesOpcionales: Boolean(dto.consienteComunicacionesOpcionales),
+      sinAccesoCorreoAnterior: Boolean(dto.sinAccesoCorreoAnterior),
+    };
+  }
 
-    // 4. Guardar únicamente la última modificación en APP_DB (un solo registro por colegiado)
-    const registroExistente = await this.prisma.colegiadoActualizacion.findFirst({
-      where: { cip: datosActuales.cip },
-      orderBy: { createdAt: 'desc' },
-    });
+  private normalizarCelularComparable(cel: string | null | undefined): string {
+    const digitos = String(cel || '').replace(/\D/g, '');
+    if (digitos.startsWith('51') && digitos.length === 11 && digitos.slice(2).startsWith('9')) {
+      return digitos.slice(2);
+    }
+    return digitos;
+  }
 
-    if (registroExistente) {
-      const cooldownExistente = this.verificarCooldownActualizacion(registroExistente);
-      if (cooldownExistente && cooldownExistente.bloqueado) {
-        throw new ForbiddenException({
-          statusCode: 403,
-          bloqueado: true,
-          estadoColegiado: cooldownExistente.tipo,
-          cooldown: true,
-          horasRestantes: cooldownExistente.horasRestantes,
-          minutosRestantes: cooldownExistente.minutosRestantes,
-          tiempoTexto: cooldownExistente.tiempoTexto,
-          proximaFechaStr: cooldownExistente.proximaFechaStr,
-          proximaActualizacionDisponible: cooldownExistente.proximaFechaDisponible,
-          message: cooldownExistente.mensaje,
-        });
-      }
+  /**
+   * Etapa 3: Evalúa la solicitud de actualización sobre una sesión VERIFICADA (<= 180s).
+   * - Cambios de filiación (fechaNacimiento/sexo) o sinAccesoCorreoAnterior -> PENDIENTE_REVISION (sin tocar LEGACY_DB).
+   * - Cambios de contacto (email/celular) -> Envía código OTP de 6 dígitos (al correo anterior si existe, o al nuevo si no tenía previo).
+   * - Cambios no críticos (ubigeo/dirección/referencia/estadoCivil) -> Aplica inmediatamente.
+   */
+  async solicitarActualizacion(dto: SolicitarActualizacionDto, ip: string, userAgent: string) {
+    const sesion = await this.obtenerSesionActiva(dto.sessionToken, ['VERIFICADA']);
+    if (!sesion.cip) {
+      throw new ForbiddenException('Sesión inválida. Inicie el proceso nuevamente.');
     }
 
-    let registro;
-    if (registroExistente) {
-      registro = await this.prisma.colegiadoActualizacion.update({
-        where: { id: registroExistente.id },
-        data: {
-          nombres: datosActuales.nombreCompleto,
-          emailAnterior: datosActuales.email || registroExistente.emailAnterior || null,
-          emailNuevo,
-          celularAnterior: datosActuales.celular || registroExistente.celularAnterior || null,
-          celularNuevo,
-          fechaNacimientoAnterior: datosActuales.fechaNacimiento || registroExistente.fechaNacimientoAnterior || null,
-          fechaNacimientoNuevo,
-          sexoAnterior: datosActuales.sexo || registroExistente.sexoAnterior || null,
-          sexoNuevo,
-          direccionAnterior: datosActuales.direccion || registroExistente.direccionAnterior || null,
-          direccionNuevo,
-          departamentoAnterior: datosActuales.departamento || registroExistente.departamentoAnterior || null,
-          departamentoNuevo,
-          provinciaAnterior: datosActuales.provincia || registroExistente.provinciaAnterior || null,
-          provinciaNuevo,
-          distritoAnterior: datosActuales.distrito || registroExistente.distritoAnterior || null,
-          distritoNuevo,
-          referenciaAnterior: datosActuales.referencia || registroExistente.referenciaAnterior || null,
-          referenciaNuevo,
-          estadoCivilAnterior: datosActuales.estadoCivil || registroExistente.estadoCivilAnterior || null,
-          estadoCivilNuevo,
-          ipAddress: ip || 'unknown',
-          userAgent: userAgent ? userAgent.slice(0, 500) : 'unknown',
-          estado: 'ACTUALIZADO',
-          updatedAt: new Date(),
-        },
+    if (dto.aceptoTerminos !== true) {
+      throw new BadRequestException('Es obligatorio aceptar la Declaración Jurada y el Aviso de Privacidad (Ley N.º 29733).');
+    }
+
+    const colegiado = await this.legacyService.getColegiadoByNumero(sesion.cip);
+    const estadoVal = await this.validarEstadoColegiadoParaActualizacion(colegiado);
+    if (estadoVal.bloqueado) {
+      throw new ForbiddenException({ statusCode: 403, bloqueado: true, estadoColegiado: estadoVal.tipo, message: estadoVal.mensaje });
+    }
+
+    const ultimaAct = await this.obtenerUltimaActualizacionAplicada(sesion.cip, undefined, sesion.colegiadoId || undefined);
+    const cooldown = this.verificarCooldownActualizacion(ultimaAct);
+    if (cooldown?.bloqueado) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        bloqueado: true,
+        estadoColegiado: cooldown.tipo,
+        cooldown: true,
+        proximaFechaStr: cooldown.proximaFechaStr,
+        tiempoTexto: cooldown.tiempoTexto,
+        message: cooldown.mensaje,
       });
-    } else {
-      registro = await this.prisma.colegiadoActualizacion.create({
+    }
+
+    const datosActuales = this.construirFichaColegiado(colegiado, ultimaAct);
+    const norm = this.validarYNormalizarPayload(dto, datosActuales);
+    const politica = await this.obtenerPoliticaPrivacidadActiva();
+
+    const emailAnterior = String(datosActuales.email || '').trim().toLowerCase();
+    const tieneCorreoPrevio = Boolean(emailAnterior && emailAnterior.includes('@'));
+
+    const cambioEmail = norm.emailNuevo !== emailAnterior;
+    const cambioCelular =
+      this.normalizarCelularComparable(norm.celularNuevo) !== this.normalizarCelularComparable(datosActuales.celular);
+    const cambioFechaNac =
+      Boolean(norm.fechaNacimientoNuevo) &&
+      String(norm.fechaNacimientoNuevo) !== String(datosActuales.fechaNacimiento || '').slice(0, 10);
+    const cambioSexo = Boolean(norm.sexoNuevo) && norm.sexoNuevo !== datosActuales.sexo;
+    const cambioFiliacion = cambioFechaNac || cambioSexo;
+    const sinAccesoCorreo = norm.sinAccesoCorreoAnterior && tieneCorreoPrevio;
+
+    // RUTA A: Revisión manual obligatoria (filiación o pérdida de acceso al correo anterior)
+    if (cambioFiliacion || sinAccesoCorreo) {
+      const motivos: string[] = [];
+      if (cambioFiliacion) motivos.push('CAMBIO_FILIACION');
+      if (sinAccesoCorreo) motivos.push('SIN_ACCESO_CORREO_ANTERIOR');
+      const motivoRevision = motivos.join('_Y_');
+
+      const registroPendiente = await this.prisma.colegiadoActualizacion.create({
         data: {
           colegiadoId: datosActuales.colegiadoId,
           cip: datosActuales.cip,
           dni: datosActuales.dni,
           nombres: datosActuales.nombreCompleto,
           emailAnterior: datosActuales.email || null,
-          emailNuevo,
+          emailNuevo: norm.emailNuevo,
           celularAnterior: datosActuales.celular || null,
-          celularNuevo,
+          celularNuevo: norm.celularNuevo,
           fechaNacimientoAnterior: datosActuales.fechaNacimiento || null,
-          fechaNacimientoNuevo,
+          fechaNacimientoNuevo: norm.fechaNacimientoNuevo,
           sexoAnterior: datosActuales.sexo || null,
-          sexoNuevo,
+          sexoNuevo: norm.sexoNuevo,
           direccionAnterior: datosActuales.direccion || null,
-          direccionNuevo,
+          direccionNuevo: norm.direccionNuevo,
           departamentoAnterior: datosActuales.departamento || null,
-          departamentoNuevo,
+          departamentoNuevo: norm.departamentoNuevo,
           provinciaAnterior: datosActuales.provincia || null,
-          provinciaNuevo,
+          provinciaNuevo: norm.provinciaNuevo,
           distritoAnterior: datosActuales.distrito || null,
-          distritoNuevo,
+          distritoNuevo: norm.distritoNuevo,
           referenciaAnterior: datosActuales.referencia || null,
-          referenciaNuevo,
+          referenciaNuevo: norm.referenciaNuevo,
           estadoCivilAnterior: datosActuales.estadoCivil || null,
-          estadoCivilNuevo,
-          ipAddress: ip || 'unknown',
-          userAgent: userAgent ? userAgent.slice(0, 500) : 'unknown',
-          estado: 'ACTUALIZADO',
+          estadoCivilNuevo: norm.estadoCivilNuevo,
+          ipAddress: ip.slice(0, 45),
+          userAgent: userAgent.slice(0, 500),
+          estado: 'PENDIENTE_REVISION',
+          aceptoTerminos: true,
+          terminosVersion: politica.version,
+          terminosHash: politica.textoHash,
+          aceptoTerminosAt: new Date(),
+          consienteComunicacionesOpcionales: norm.consienteComunicacionesOpcionales,
+          requiereRevision: true,
+          motivoRevision,
+          estadoRevision: 'PENDIENTE',
+          otpVerificado: false,
         },
       });
-    }
 
-    // 5. Registrar en AuditLog
-    try {
-      const systemColegiadoUserId = '00000000-0000-0000-0000-000000000001';
+      await this.prisma.actualizacionSesion.update({
+        where: { id: sesion.id },
+        data: { estado: 'COMPLETADA', payloadPendienteJson: null },
+      });
+
+      let alertaAnteriorEnviada = false;
+      if (tieneCorreoPrevio) {
+        alertaAnteriorEnviada = await this.emailService.enviarAlertaCorreoAnterior({
+          cip: datosActuales.cip,
+          nombres: datosActuales.nombreCompleto,
+          correoAnterior: emailAnterior,
+          correoNuevo: norm.emailNuevo,
+          celularNuevo: norm.celularNuevo,
+          motivo: `Solicitud en revisión administrativa (${motivoRevision})`,
+          fechaRegistro: registroPendiente.createdAt,
+          idOperacion: registroPendiente.id,
+          canalArcoEmail: politica.canalArcoEmail,
+        });
+        if (alertaAnteriorEnviada) {
+          await this.prisma.colegiadoActualizacion.update({
+            where: { id: registroPendiente.id },
+            data: { alertaCorreoAnteriorEnviada: true },
+          });
+        }
+      }
+
+      const emailNotifEnviado = await this.emailService.enviarNotificacionRevision({
+        cip: datosActuales.cip,
+        nombres: datosActuales.nombreCompleto,
+        destino: norm.emailNuevo,
+        estado: 'PENDIENTE',
+        motivo: motivoRevision,
+        idOperacion: registroPendiente.id,
+        canalArcoEmail: politica.canalArcoEmail,
+      });
+
       await this.auditService.log({
-        userId: systemColegiadoUserId,
-        action: 'UPDATE',
+        userId: PORTAL_COLEGIADOS_SYSTEM_USER_ID,
+        action: 'CREATE',
         entity: 'colegiado_actualizacion',
-        entityId: registro.id,
+        entityId: registroPendiente.id,
         changes: {
-          cip: { old: null, new: datosActuales.cip },
-          email: { old: datosActuales.email, new: emailNuevo },
-          celular: { old: datosActuales.celular, new: celularNuevo },
-          fechaNacimiento: { old: datosActuales.fechaNacimiento, new: fechaNacimientoNuevo },
-          sexo: { old: datosActuales.sexo, new: sexoNuevo },
-          direccion: { old: datosActuales.direccion, new: direccionNuevo },
-          departamento: { old: datosActuales.departamento, new: departamentoNuevo },
-          provincia: { old: datosActuales.provincia, new: provinciaNuevo },
-          distrito: { old: datosActuales.distrito, new: distritoNuevo },
-          referencia: { old: datosActuales.referencia, new: referenciaNuevo },
-          estadoCivil: { old: datosActuales.estadoCivil, new: estadoCivilNuevo },
+          subAction: 'SOLICITUD_PENDIENTE_REVISION',
+          cip: datosActuales.cip,
+          motivoRevision,
+          terminosVersion: politica.version,
+          terminosHash: politica.textoHash,
+          consienteComunicacionesOpcionales: norm.consienteComunicacionesOpcionales,
+          email: { old: datosActuales.email, new: norm.emailNuevo },
+          celular: { old: datosActuales.celular, new: norm.celularNuevo },
+          fechaNacimiento: { old: datosActuales.fechaNacimiento, new: norm.fechaNacimientoNuevo },
+          sexo: { old: datosActuales.sexo, new: norm.sexoNuevo },
         },
         ipAddress: ip,
         userAgent,
       });
-    } catch (auditErr: any) {
-      this.logger.warn(`Error al guardar auditLog de actualización: ${auditErr.message}`);
+
+      return {
+        success: true,
+        requiereOtp: false,
+        requiereRevision: true,
+        estado: 'PENDIENTE_REVISION',
+        motivoRevision,
+        emailEnviado: emailNotifEnviado,
+        alertaCorreoAnteriorEnviada: alertaAnteriorEnviada,
+        message:
+          'Su solicitud ha sido registrada y enviada a revisión administrativa antes de modificarse en el padrón oficial. Recibirá un correo cuando sea aprobada u observada.',
+        data: {
+          id: registroPendiente.id,
+          cip: registroPendiente.cip,
+          dni: registroPendiente.dni,
+          nombres: registroPendiente.nombres,
+          email: registroPendiente.emailNuevo,
+          celular: registroPendiente.celularNuevo,
+          fechaNacimiento: registroPendiente.fechaNacimientoNuevo,
+          sexo: registroPendiente.sexoNuevo,
+          direccion: registroPendiente.direccionNuevo,
+          departamento: registroPendiente.departamentoNuevo,
+          provincia: registroPendiente.provinciaNuevo,
+          distrito: registroPendiente.distritoNuevo,
+          referencia: registroPendiente.referenciaNuevo,
+          estadoCivil: registroPendiente.estadoCivilNuevo,
+          terminosVersion: registroPendiente.terminosVersion,
+          consienteComunicacionesOpcionales: registroPendiente.consienteComunicacionesOpcionales,
+          fechaActualizacion: registroPendiente.createdAt,
+        },
+      };
     }
 
-    // 6. Enviar constancia oficial con todos los datos registrados al correo del colegiado
+    // RUTA B: Cambio crítico de contacto (email o celular) -> exige OTP de 6 dígitos por correo
+    // Si tiene correo previo y tiene acceso -> al correo anterior. Si no tenía correo previo -> al correo nuevo.
+    if (cambioEmail || cambioCelular) {
+      const otpDestino = tieneCorreoPrevio ? emailAnterior : norm.emailNuevo;
+      const codigoOtp = generarCodigoOtp();
+      const otpHash = hashSeguro(`${sesion.id}:${codigoOtp}`, this.getHmacSecret());
+      const otpExpiraEn = new Date(Date.now() + OTP_TTL_MS);
+
+      const otpEnvio = await this.emailService.enviarCodigoOtp({
+        cip: datosActuales.cip,
+        nombres: datosActuales.nombreCompleto,
+        destino: otpDestino,
+        codigoOtp,
+        expiraMinutos: OTP_TTL_MINUTOS,
+        canalArcoEmail: politica.canalArcoEmail,
+      });
+
+      if (!otpEnvio.sent) {
+        throw new ServiceUnavailableException(
+          'No se pudo enviar el código de verificación (OTP) por correo electrónico. Por seguridad, no es posible aplicar cambios de contacto sin verificar el código. Intente más tarde o comuníquese con Mesa de Partes.',
+        );
+      }
+
+      await this.prisma.actualizacionSesion.update({
+        where: { id: sesion.id },
+        data: {
+          estado: 'OTP_PENDIENTE',
+          otpHash,
+          otpDestino,
+          otpIntentos: 0,
+          otpReenvios: 0,
+          otpEnviadoAt: new Date(),
+          otpExpiraEn,
+          expiresAt: otpExpiraEn,
+          payloadPendienteJson: JSON.stringify({
+            ...norm,
+            terminosVersion: politica.version,
+            terminosHash: politica.textoHash,
+          }),
+        },
+      });
+
+      return {
+        success: true,
+        requiereOtp: true,
+        requiereRevision: false,
+        enviadoACorreoAnterior: tieneCorreoPrevio,
+        destinoEnmascarado: enmascararCorreo(otpDestino),
+        expiraEnSegundos: OTP_TTL_MINUTOS * 60,
+        simulado: otpEnvio.simulated,
+        message: tieneCorreoPrevio
+          ? `Hemos enviado un código de verificación de 6 dígitos a su correo registrado (${enmascararCorreo(otpDestino)}) para autorizar el cambio de datos de contacto.`
+          : `Hemos enviado un código de verificación de 6 dígitos a su correo (${enmascararCorreo(otpDestino)}) para confirmar su dirección de contacto.`,
+      };
+    }
+
+    // RUTA C: Solo cambios no críticos (ubigeo, dirección, referencia, estado civil) -> guardado inmediato
+    return this.aplicarActualizacionInmediata({
+      sesionId: sesion.id,
+      datosActuales,
+      payload: norm,
+      politica,
+      otpVerificado: false,
+      otpDestino: null,
+      ip,
+      userAgent,
+    });
+  }
+
+  /**
+   * Reenvía el código OTP respetando un cooldown de 60 segundos y máximo 3 reenvíos.
+   */
+  async reenviarOtp(dto: ReenviarOtpDto) {
+    const sesion = await this.obtenerSesionActiva(dto.sessionToken, ['OTP_PENDIENTE']);
+
+    if (sesion.otpReenvios >= MAX_REENVIOS_OTP) {
+      throw new BadRequestException('Alcanzó el número máximo de reenvíos de código OTP para esta sesión.');
+    }
+
+    if (sesion.otpEnviadoAt) {
+      const transcurrido = Date.now() - new Date(sesion.otpEnviadoAt).getTime();
+      if (transcurrido < OTP_REENVIO_COOLDOWN_MS) {
+        const faltan = Math.ceil((OTP_REENVIO_COOLDOWN_MS - transcurrido) / 1000);
+        throw new BadRequestException(`Espere ${faltan} segundos antes de solicitar un nuevo código.`);
+      }
+    }
+
+    if (!sesion.otpDestino || !sesion.cip) {
+      throw new BadRequestException('No existe un destinatario OTP activo en esta sesión.');
+    }
+
+    const colegiado = await this.legacyService.getColegiadoByNumero(sesion.cip);
+    const nombres = [colegiado?.NOMBRES, colegiado?.APELLIDO_PATERNO, colegiado?.APELLIDO_MATERNO]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
+    const politica = await this.obtenerPoliticaPrivacidadActiva();
+
+    const codigoOtp = generarCodigoOtp();
+    const otpHash = hashSeguro(`${sesion.id}:${codigoOtp}`, this.getHmacSecret());
+    const otpExpiraEn = new Date(Date.now() + OTP_TTL_MS);
+
+    const envio = await this.emailService.enviarCodigoOtp({
+      cip: sesion.cip,
+      nombres,
+      destino: sesion.otpDestino,
+      codigoOtp,
+      expiraMinutos: OTP_TTL_MINUTOS,
+      canalArcoEmail: politica.canalArcoEmail,
+    });
+
+    if (!envio.sent) {
+      throw new ServiceUnavailableException('No se pudo reenviar el código de verificación por correo.');
+    }
+
+    await this.prisma.actualizacionSesion.update({
+      where: { id: sesion.id },
+      data: {
+        otpHash,
+        otpIntentos: 0,
+        otpReenvios: sesion.otpReenvios + 1,
+        otpEnviadoAt: new Date(),
+        otpExpiraEn,
+        expiresAt: otpExpiraEn,
+      },
+    });
+
+    return {
+      success: true,
+      destinoEnmascarado: enmascararCorreo(sesion.otpDestino),
+      expiraEnSegundos: OTP_TTL_MINUTOS * 60,
+      simulado: envio.simulated,
+      message: `Se ha reenviado un nuevo código de 6 dígitos a ${enmascararCorreo(sesion.otpDestino)}.`,
+    };
+  }
+
+  /**
+   * Etapa 4: Verifica el código OTP de 6 dígitos en tiempo constante y aplica la actualización.
+   */
+  async confirmarOtp(dto: ConfirmarOtpDto, ip: string, userAgent: string) {
+    const sesion = await this.obtenerSesionActiva(dto.sessionToken, ['OTP_PENDIENTE']);
+    if (!sesion.cip) {
+      throw new ForbiddenException('Sesión inválida. Inicie el proceso nuevamente.');
+    }
+
+    if (!sesion.otpExpiraEn || new Date(sesion.otpExpiraEn).getTime() <= Date.now()) {
+      await this.prisma.actualizacionSesion.update({
+        where: { id: sesion.id },
+        data: { estado: 'EXPIRADA' },
+      });
+      throw new ForbiddenException({
+        statusCode: 403,
+        codigoError: 'OTP_EXPIRADO',
+        message: 'El código de verificación (OTP) ha expirado. Inicie nuevamente el trámite.',
+      });
+    }
+
+    const candidateHash = hashSeguro(`${sesion.id}:${dto.codigoOtp.trim()}`, this.getHmacSecret());
+    if (!compararHashConstante(sesion.otpHash, candidateHash)) {
+      const nuevosIntentos = sesion.otpIntentos + 1;
+      if (nuevosIntentos >= MAX_INTENTOS_OTP) {
+        await this.prisma.actualizacionSesion.update({
+          where: { id: sesion.id },
+          data: { estado: 'BLOQUEADA', otpIntentos: nuevosIntentos },
+        });
+        await this.auditService.log({
+          userId: PORTAL_COLEGIADOS_SYSTEM_USER_ID,
+          action: 'UPDATE',
+          entity: 'colegiado_seguridad_bloqueo',
+          entityId: sesion.cip,
+          changes: {
+            subAction: 'OTP_SESION_BLOQUEADA',
+            cip: sesion.cip,
+            otpIntentos: nuevosIntentos,
+          },
+          ipAddress: ip,
+          userAgent,
+        });
+        throw new ForbiddenException({
+          statusCode: 403,
+          codigoError: 'OTP_BLOQUEADO',
+          message: 'Superó el máximo de 3 intentos para el código de verificación. Por seguridad, esta sesión ha sido cancelada.',
+        });
+      }
+
+      await this.prisma.actualizacionSesion.update({
+        where: { id: sesion.id },
+        data: { otpIntentos: nuevosIntentos },
+      });
+
+      const restantes = MAX_INTENTOS_OTP - nuevosIntentos;
+      throw new BadRequestException(
+        `Código de verificación incorrecto. Le queda${restantes === 1 ? '' : 'n'} ${restantes} intento${restantes === 1 ? '' : 's'}.`,
+      );
+    }
+
+    let payload: any;
+    try {
+      payload = JSON.parse(sesion.payloadPendienteJson || '{}');
+    } catch {
+      throw new BadRequestException('No se pudo recuperar la solicitud pendiente de esta sesión.');
+    }
+
+    const colegiado = await this.legacyService.getColegiadoByNumero(sesion.cip);
+    const ultimaAct = await this.obtenerUltimaActualizacionAplicada(sesion.cip, undefined, sesion.colegiadoId || undefined);
+    const datosActuales = this.construirFichaColegiado(colegiado, ultimaAct);
+    const politica = await this.obtenerPoliticaPrivacidadActiva();
+
+    return this.aplicarActualizacionInmediata({
+      sesionId: sesion.id,
+      datosActuales,
+      payload,
+      politica: {
+        ...politica,
+        version: payload.terminosVersion || politica.version,
+        textoHash: payload.terminosHash || politica.textoHash,
+      },
+      otpVerificado: true,
+      otpDestino: sesion.otpDestino,
+      ip,
+      userAgent,
+    });
+  }
+
+  /**
+   * Persiste una NUEVA fila inmutable en `colegiado_actualizaciones` (APP_DB) PRIMERO,
+   * luego actualiza `LEGACY_DB` (sin retry automático), envía constancia + alerta al correo anterior
+   * y registra en `audit_logs`.
+   */
+  private async aplicarActualizacionInmediata(params: {
+    sesionId: number;
+    datosActuales: any;
+    payload: any;
+    politica: any;
+    otpVerificado: boolean;
+    otpDestino: string | null;
+    ip: string;
+    userAgent: string;
+  }) {
+    const { datosActuales, payload, politica, ip, userAgent } = params;
+
+    // 1. Revalidar cooldown 24h justo antes de insertar
+    const ultimaAct = await this.obtenerUltimaActualizacionAplicada(
+      datosActuales.cip,
+      datosActuales.dni,
+      datosActuales.colegiadoId,
+    );
+    const cooldown = this.verificarCooldownActualizacion(ultimaAct);
+    if (cooldown?.bloqueado) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        bloqueado: true,
+        estadoColegiado: cooldown.tipo,
+        cooldown: true,
+        horasRestantes: cooldown.horasRestantes,
+        minutosRestantes: cooldown.minutosRestantes,
+        tiempoTexto: cooldown.tiempoTexto,
+        proximaFechaStr: cooldown.proximaFechaStr,
+        proximaActualizacionDisponible: cooldown.proximaFechaDisponible,
+        message: cooldown.mensaje,
+      });
+    }
+
+    // 2. Historial inmutable: SIEMPRE insertar una nueva fila en APP_DB ANTES de tocar LEGACY_DB
+    const registro = await this.prisma.colegiadoActualizacion.create({
+      data: {
+        colegiadoId: datosActuales.colegiadoId,
+        cip: datosActuales.cip,
+        dni: datosActuales.dni,
+        nombres: datosActuales.nombreCompleto,
+        emailAnterior: datosActuales.email || null,
+        emailNuevo: payload.emailNuevo,
+        celularAnterior: datosActuales.celular || null,
+        celularNuevo: payload.celularNuevo,
+        fechaNacimientoAnterior: datosActuales.fechaNacimiento || null,
+        fechaNacimientoNuevo: payload.fechaNacimientoNuevo,
+        sexoAnterior: datosActuales.sexo || null,
+        sexoNuevo: payload.sexoNuevo,
+        direccionAnterior: datosActuales.direccion || null,
+        direccionNuevo: payload.direccionNuevo,
+        departamentoAnterior: datosActuales.departamento || null,
+        departamentoNuevo: payload.departamentoNuevo,
+        provinciaAnterior: datosActuales.provincia || null,
+        provinciaNuevo: payload.provinciaNuevo,
+        distritoAnterior: datosActuales.distrito || null,
+        distritoNuevo: payload.distritoNuevo,
+        referenciaAnterior: datosActuales.referencia || null,
+        referenciaNuevo: payload.referenciaNuevo,
+        estadoCivilAnterior: datosActuales.estadoCivil || null,
+        estadoCivilNuevo: payload.estadoCivilNuevo,
+        ipAddress: ip.slice(0, 45),
+        userAgent: userAgent.slice(0, 500),
+        estado: 'SINCRONIZANDO',
+        aceptoTerminos: true,
+        terminosVersion: politica.version,
+        terminosHash: politica.textoHash,
+        aceptoTerminosAt: new Date(),
+        consienteComunicacionesOpcionales: Boolean(payload.consienteComunicacionesOpcionales),
+        requiereRevision: false,
+        estadoRevision: 'NO_REQUIERE',
+        otpVerificado: params.otpVerificado,
+        otpDestino: params.otpDestino,
+      },
+    });
+
+    // 3. Sincronizar directamente en LEGACY_DB (sin retry automático). Si falla, compensar estado en APP_DB.
+    try {
+      await this.legacyService.actualizarDatosColegiado(datosActuales.cip, {
+        email: payload.emailNuevo,
+        celular: payload.celularNuevo,
+        fechaNacimiento: payload.fechaNacimientoNuevo,
+        sexo: payload.sexoNuevo,
+        direccion: payload.direccionNuevo,
+        referencia: payload.referenciaNuevo,
+        departamento: payload.departamentoNuevo,
+        provincia: payload.provinciaNuevo,
+        distrito: payload.distritoNuevo,
+        estadoCivil: payload.estadoCivilNuevo,
+      });
+    } catch (legErr: any) {
+      this.logger.error(`Error sincronizando CIP ${datosActuales.cip} en LEGACY_DB: ${legErr.message}`);
+      await this.prisma.colegiadoActualizacion
+        .update({
+          where: { id: registro.id },
+          data: { estado: 'ERROR_SINCRONIZACION' },
+        })
+        .catch(() => {});
+      await this.auditService.log({
+        userId: PORTAL_COLEGIADOS_SYSTEM_USER_ID,
+        action: 'UPDATE',
+        entity: 'colegiado_actualizacion',
+        entityId: registro.id,
+        changes: {
+          subAction: 'ERROR_SINCRONIZACION_LEGACY',
+          cip: datosActuales.cip,
+          error: legErr.message,
+        },
+        ipAddress: ip,
+        userAgent,
+      });
+      throw new ServiceUnavailableException(
+        'No se pudo completar la sincronización con el padrón institucional. Sus datos no fueron alterados; intente nuevamente.',
+      );
+    }
+
+    // 4. Cerrar sesión (un solo uso)
+    await this.prisma.actualizacionSesion
+      .update({
+        where: { id: params.sesionId },
+        data: { estado: 'COMPLETADA', otpHash: null, payloadPendienteJson: null },
+      })
+      .catch(() => {});
+
+    // 5. Registrar en AuditLog bajo cuenta de sistema dedicada (nunca reasignado al ADMINISTRADOR)
+    await this.auditService.log({
+      userId: PORTAL_COLEGIADOS_SYSTEM_USER_ID,
+      action: 'UPDATE',
+      entity: 'colegiado_actualizacion',
+      entityId: registro.id,
+      changes: {
+        cip: { old: null, new: datosActuales.cip },
+        terminosVersion: politica.version,
+        terminosHash: politica.textoHash,
+        consienteComunicacionesOpcionales: Boolean(payload.consienteComunicacionesOpcionales),
+        otpVerificado: params.otpVerificado,
+        email: { old: datosActuales.email, new: payload.emailNuevo },
+        celular: { old: datosActuales.celular, new: payload.celularNuevo },
+        fechaNacimiento: { old: datosActuales.fechaNacimiento, new: payload.fechaNacimientoNuevo },
+        sexo: { old: datosActuales.sexo, new: payload.sexoNuevo },
+        direccion: { old: datosActuales.direccion, new: payload.direccionNuevo },
+        departamento: { old: datosActuales.departamento, new: payload.departamentoNuevo },
+        provincia: { old: datosActuales.provincia, new: payload.provinciaNuevo },
+        distrito: { old: datosActuales.distrito, new: payload.distritoNuevo },
+        referencia: { old: datosActuales.referencia, new: payload.referenciaNuevo },
+        estadoCivil: { old: datosActuales.estadoCivil, new: payload.estadoCivilNuevo },
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    // 6. Enviar constancia oficial al correo nuevo
     let emailEnviado = false;
     try {
       emailEnviado = await this.emailService.enviarConstanciaActualizacion({
@@ -935,56 +1972,76 @@ export class ActualizacionDatosService {
         nombres: datosActuales.nombreCompleto,
         fechaIngreso: datosActuales.fechaIngreso,
         fechaUltimoPago: datosActuales.fechaUltimoPago,
-        email: emailNuevo,
-        celular: celularNuevo,
-        fechaNacimiento: fechaNacimientoNuevo,
-        sexo: sexoNuevo,
-        estadoCivil: estadoCivilNuevo,
-        departamento: departamentoNuevo,
-        provincia: provinciaNuevo,
-        distrito: distritoNuevo,
-        direccion: direccionNuevo,
-        referencia: referenciaNuevo,
-        fechaRegistro: registro.updatedAt || registro.createdAt,
+        email: payload.emailNuevo,
+        celular: payload.celularNuevo,
+        fechaNacimiento: payload.fechaNacimientoNuevo,
+        sexo: payload.sexoNuevo,
+        estadoCivil: payload.estadoCivilNuevo,
+        departamento: payload.departamentoNuevo,
+        provincia: payload.provinciaNuevo,
+        distrito: payload.distritoNuevo,
+        direccion: payload.direccionNuevo,
+        referencia: payload.referenciaNuevo,
+        fechaRegistro: registro.createdAt,
         idOperacion: registro.id,
       });
     } catch (emailErr: any) {
-      this.logger.warn(`No se pudo enviar el correo de constancia a ${emailNuevo}: ${emailErr.message}`);
+      this.logger.warn(`No se pudo enviar constancia a ${payload.emailNuevo}: ${emailErr.message}`);
     }
 
-    // 7. Actualizar el estado del registro con el resultado del despacho de correo
-    try {
-      await this.prisma.colegiadoActualizacion.update({
+    // 7. Alerta de seguridad al correo ANTERIOR si cambió el correo o el celular
+    let alertaCorreoAnteriorEnviada = false;
+    const correoAnterior = String(datosActuales.email || '').trim().toLowerCase();
+    const cambioEmail = correoAnterior && correoAnterior !== payload.emailNuevo;
+    const cambioCelular =
+      this.normalizarCelularComparable(payload.celularNuevo) !== this.normalizarCelularComparable(datosActuales.celular);
+
+    if (correoAnterior && (cambioEmail || cambioCelular)) {
+      try {
+        alertaCorreoAnteriorEnviada = await this.emailService.enviarAlertaCorreoAnterior({
+          cip: datosActuales.cip,
+          nombres: datosActuales.nombreCompleto,
+          correoAnterior,
+          correoNuevo: payload.emailNuevo,
+          celularNuevo: payload.celularNuevo,
+          motivo: cambioEmail ? 'Cambio de correo electrónico registrado' : 'Cambio de número celular registrado',
+          fechaRegistro: registro.createdAt,
+          idOperacion: registro.id,
+          canalArcoEmail: politica.canalArcoEmail,
+        });
+      } catch (err: any) {
+        this.logger.warn(`No se pudo enviar alerta al correo anterior ${correoAnterior}: ${err.message}`);
+      }
+    }
+
+    // 8. Actualizar estado de despacho de correo
+    await this.prisma.colegiadoActualizacion
+      .update({
         where: { id: registro.id },
         data: {
           estado: emailEnviado ? 'EMAIL_ENVIADO' : 'EMAIL_NO_ENVIADO',
+          alertaCorreoAnteriorEnviada,
         },
-      });
-    } catch (statusErr: any) {
-      this.logger.warn(`No se pudo actualizar estado de correo en registro: ${statusErr.message}`);
-    }
+      })
+      .catch(() => {});
 
     const proximaFechaDisponible = new Date(Date.now() + COOLDOWN_ACTUALIZACION_MS);
-    const proximaFechaStr = proximaFechaDisponible.toLocaleString('es-PE', {
-      timeZone: 'America/Lima',
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: true,
-    });
+    const proximaFechaStr = this.formatearFechaLima(proximaFechaDisponible);
 
     return {
       success: true,
+      requiereOtp: false,
+      requiereRevision: false,
       message: emailEnviado
-        ? `Datos actualizados correctamente. Se ha enviado una constancia a su correo electrónico ${emailNuevo}. Por motivos de seguridad y resguardo de identidad institucional, no podrá volver a actualizar sus datos dentro de las próximas 24 horas.`
-        : 'Datos actualizados correctamente en el sistema. Por motivos de seguridad y resguardo de identidad institucional, no podrá volver a actualizar sus datos dentro de las próximas 24 horas.',
+        ? `Datos actualizados correctamente. Se ha enviado una constancia a su correo electrónico ${payload.emailNuevo}. Por motivos de seguridad, no podrá volver a actualizar sus datos dentro de las próximas 24 horas.`
+        : 'Datos actualizados correctamente en el sistema. Por motivos de seguridad, no podrá volver a actualizar sus datos dentro de las próximas 24 horas.',
       emailEnviado,
+      alertaCorreoAnteriorEnviada,
       cooldownHoras: COOLDOWN_ACTUALIZACION_HORAS,
       proximaActualizacionDisponible: proximaFechaDisponible.toISOString(),
       proximaFechaStr,
       avisoSeguridad: `Por motivos de seguridad y resguardo de identidad institucional, no podrá volver a actualizar sus datos dentro de las próximas 24 horas (disponible nuevamente a partir de: ${proximaFechaStr}).`,
+      canalArcoEmail: politica.canalArcoEmail,
       data: {
         id: registro.id,
         cip: registro.cip,
@@ -1000,23 +2057,21 @@ export class ActualizacionDatosService {
         distrito: registro.distritoNuevo,
         referencia: registro.referenciaNuevo,
         estadoCivil: registro.estadoCivilNuevo,
-        fechaActualizacion: registro.updatedAt || registro.createdAt,
+        terminosVersion: registro.terminosVersion,
+        consienteComunicacionesOpcionales: registro.consienteComunicacionesOpcionales,
+        otpVerificado: registro.otpVerificado,
+        fechaActualizacion: registro.createdAt,
         proximaActualizacionDisponible: proximaFechaDisponible.toISOString(),
         proximaFechaStr,
       },
     };
   }
 
-  /**
-   * Lista las últimas modificaciones de datos realizadas por los colegiados
-   * con paginación en el servidor, filtros de búsqueda y fechas.
-   * Cada colegiado aparece una sola vez con su última modificación.
-   */
-  async listarActualizaciones(filtros: FiltroActualizacionesDto) {
-    const page = Math.max(1, filtros.page || 1);
-    const limit = Math.max(1, Math.min(100, filtros.limit || 25));
-    const skip = (page - 1) * limit;
+  // ============================================================================
+  // 5. DASHBOARD ADMINISTRATIVO: HISTORIAL AGRUPADO, REVISIÓN MANUAL Y BLOQUEOS
+  // ============================================================================
 
+  private construirWhereFiltros(filtros: FiltroActualizacionesDto) {
     const where: any = {};
 
     if (filtros.search?.trim()) {
@@ -1032,43 +2087,122 @@ export class ActualizacionDatosService {
     }
 
     if (filtros.fechaDesde || filtros.fechaHasta) {
-      where.updatedAt = {};
-      if (filtros.fechaDesde) {
-        where.updatedAt.gte = new Date(filtros.fechaDesde);
-      }
+      where.createdAt = {};
+      if (filtros.fechaDesde) where.createdAt.gte = new Date(filtros.fechaDesde);
       if (filtros.fechaHasta) {
         const hasta = new Date(filtros.fechaHasta);
         hasta.setHours(23, 59, 59, 999);
-        where.updatedAt.lte = hasta;
+        where.createdAt.lte = hasta;
       }
     }
 
-    const [data, total] = await Promise.all([
-      this.prisma.colegiadoActualizacion.findMany({
-        where,
-        orderBy: { updatedAt: 'desc' },
-        skip,
-        take: limit,
-      }),
-      this.prisma.colegiadoActualizacion.count({ where }),
-    ]);
+    if (filtros.estadoRevision && filtros.estadoRevision !== 'TODAS') {
+      where.estadoRevision = filtros.estadoRevision;
+    }
+
+    return where;
+  }
+
+  /**
+   * Lista actualizaciones.
+   * - Por defecto (`agrupado !== 'false'` e `incluirHistorial !== 'true'` y sin filtro específico de `estadoRevision = 'PENDIENTE'`):
+   *   agrupa por CIP mostrando la última modificación de cada colegiado + contador de versiones (`totalVersiones`).
+   * - Cuando `estadoRevision = 'PENDIENTE'` o `incluirHistorial = 'true'`: lista fila a fila con paginación.
+   */
+  async listarActualizaciones(filtros: FiltroActualizacionesDto) {
+    const page = Math.max(1, filtros.page || 1);
+    const limit = Math.max(1, Math.min(100, filtros.limit || 25));
+    const skip = (page - 1) * limit;
+
+    const where = this.construirWhereFiltros(filtros);
+    const totalPendientesRevision = await this.prisma.colegiadoActualizacion.count({
+      where: { estadoRevision: 'PENDIENTE' },
+    });
+
+    const modoFilaPorFila =
+      filtros.incluirHistorial === 'true' ||
+      filtros.agrupado === 'false' ||
+      (filtros.estadoRevision && filtros.estadoRevision !== 'TODAS');
+
+    if (modoFilaPorFila) {
+      const [data, total] = await Promise.all([
+        this.prisma.colegiadoActualizacion.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take: limit,
+        }),
+        this.prisma.colegiadoActualizacion.count({ where }),
+      ]);
+
+      return {
+        data: data.map((d) => ({
+          ...d,
+          fechaModificacion: d.createdAt || d.updatedAt,
+          emailEnviado: d.estado === 'EMAIL_ENVIADO',
+          totalVersiones: 1,
+        })),
+        total,
+        totalPendientesRevision,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit) || 1,
+      };
+    }
+
+    // Vista agrupada por CIP (última actualización por colegiado conservando historial completo en BD)
+    const todos = await this.prisma.colegiadoActualizacion.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const agrupadosMap = new Map<string, { registro: any; totalVersiones: number }>();
+    for (const row of todos) {
+      const existing = agrupadosMap.get(row.cip);
+      if (!existing) {
+        agrupadosMap.set(row.cip, { registro: row, totalVersiones: 1 });
+      } else {
+        existing.totalVersiones += 1;
+      }
+    }
+
+    const listaAgrupada = Array.from(agrupadosMap.values());
+    const total = listaAgrupada.length;
+    const paginados = listaAgrupada.slice(skip, skip + limit);
 
     return {
-      data: data.map((d) => ({
-        ...d,
-        fechaModificacion: d.updatedAt || d.createdAt,
-        emailEnviado: d.estado === 'EMAIL_ENVIADO',
+      data: paginados.map(({ registro, totalVersiones }) => ({
+        ...registro,
+        fechaModificacion: registro.createdAt || registro.updatedAt,
+        emailEnviado: registro.estado === 'EMAIL_ENVIADO',
+        totalVersiones,
       })),
       total,
+      totalPendientesRevision,
       page,
       limit,
       totalPages: Math.ceil(total / limit) || 1,
     };
   }
 
-  /**
-   * Obtiene el detalle de la última modificación de un colegiado por ID.
-   */
+  async listarHistorialPorCip(cip: string) {
+    const cipClean = String(cip || '').trim();
+    const rows = await this.prisma.colegiadoActualizacion.findMany({
+      where: { cip: cipClean },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return {
+      cip: cipClean,
+      total: rows.length,
+      data: rows.map((r) => ({
+        ...r,
+        fechaModificacion: r.createdAt || r.updatedAt,
+        emailEnviado: r.estado === 'EMAIL_ENVIADO',
+      })),
+    };
+  }
+
   async obtenerPorId(id: string) {
     const registro = await this.prisma.colegiadoActualizacion.findUnique({
       where: { id },
@@ -1078,64 +2212,266 @@ export class ActualizacionDatosService {
     }
     return {
       ...registro,
-      fechaModificacion: registro.updatedAt || registro.createdAt,
+      fechaModificacion: registro.createdAt || registro.updatedAt,
       emailEnviado: registro.estado === 'EMAIL_ENVIADO',
     };
   }
 
-  /**
-   * Exporta todos los registros filtrados para descarga en Excel/CSV.
-   */
-  async exportarTodos(filtros: FiltroActualizacionesDto) {
-    const where: any = {};
-
-    if (filtros.search?.trim()) {
-      const q = filtros.search.trim();
-      where.OR = [
-        { cip: { contains: q } },
-        { dni: { contains: q } },
-        { nombres: { contains: q } },
-        { emailNuevo: { contains: q } },
-        { celularNuevo: { contains: q } },
-        { distritoNuevo: { contains: q } },
-      ];
+  async aprobarRevision(
+    id: string,
+    dto: ResolverRevisionDto,
+    usuarioId: string,
+    ip: string,
+    userAgent?: string,
+  ) {
+    const registro = await this.prisma.colegiadoActualizacion.findUnique({ where: { id } });
+    if (!registro) throw new NotFoundException('Solicitud de actualización no encontrada');
+    if (registro.estadoRevision !== 'PENDIENTE') {
+      throw new BadRequestException(`Esta solicitud no está pendiente de revisión (estado actual: ${registro.estadoRevision}).`);
     }
 
-    if (filtros.fechaDesde || filtros.fechaHasta) {
-      where.updatedAt = {};
-      if (filtros.fechaDesde) {
-        where.updatedAt.gte = new Date(filtros.fechaDesde);
-      }
-      if (filtros.fechaHasta) {
-        const hasta = new Date(filtros.fechaHasta);
-        hasta.setHours(23, 59, 59, 999);
-        where.updatedAt.lte = hasta;
-      }
-    }
-
-    return this.prisma.colegiadoActualizacion.findMany({
-      where,
-      orderBy: { updatedAt: 'desc' },
-      take: 5000,
+    // Sincronizar con LEGACY_DB tras aprobación administrativa
+    await this.legacyService.actualizarDatosColegiado(registro.cip, {
+      email: registro.emailNuevo || undefined,
+      celular: registro.celularNuevo || undefined,
+      fechaNacimiento: registro.fechaNacimientoNuevo,
+      sexo: registro.sexoNuevo,
+      direccion: registro.direccionNuevo,
+      referencia: registro.referenciaNuevo,
+      departamento: registro.departamentoNuevo,
+      provincia: registro.provinciaNuevo,
+      distrito: registro.distritoNuevo,
+      estadoCivil: registro.estadoCivilNuevo,
     });
+
+    const politica = await this.obtenerPoliticaPrivacidadActiva();
+    let emailEnviado = false;
+    if (registro.emailNuevo) {
+      emailEnviado = await this.emailService.enviarNotificacionRevision({
+        cip: registro.cip,
+        nombres: registro.nombres,
+        destino: registro.emailNuevo,
+        estado: 'APROBADA',
+        motivo: registro.motivoRevision || 'Revisión administrativa',
+        observacion: dto.observacion || null,
+        idOperacion: registro.id,
+        canalArcoEmail: politica.canalArcoEmail,
+      });
+    }
+
+    let alertaAnterior = registro.alertaCorreoAnteriorEnviada;
+    if (registro.emailAnterior && registro.emailAnterior !== registro.emailNuevo) {
+      alertaAnterior =
+        (await this.emailService.enviarAlertaCorreoAnterior({
+          cip: registro.cip,
+          nombres: registro.nombres,
+          correoAnterior: registro.emailAnterior,
+          correoNuevo: registro.emailNuevo,
+          celularNuevo: registro.celularNuevo,
+          motivo: 'Solicitud en revisión APROBADA por administración',
+          fechaRegistro: new Date(),
+          idOperacion: registro.id,
+          canalArcoEmail: politica.canalArcoEmail,
+        })) || alertaAnterior;
+    }
+
+    const actualizado = await this.prisma.colegiadoActualizacion.update({
+      where: { id: registro.id },
+      data: {
+        estadoRevision: 'APROBADA',
+        estado: emailEnviado ? 'EMAIL_ENVIADO' : 'EMAIL_NO_ENVIADO',
+        revisadoPor: usuarioId,
+        revisadoAt: new Date(),
+        observacionRevision: dto.observacion || null,
+        alertaCorreoAnteriorEnviada: alertaAnterior,
+      },
+    });
+
+    await this.auditService.log({
+      userId: usuarioId,
+      action: 'UPDATE',
+      entity: 'colegiado_actualizacion',
+      entityId: registro.id,
+      changes: {
+        subAction: 'APROBAR_REVISION',
+        cip: registro.cip,
+        estadoRevision: { old: 'PENDIENTE', new: 'APROBADA' },
+        observacion: dto.observacion || null,
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return {
+      success: true,
+      message: `Solicitud del CIP ${registro.cip} aprobada y sincronizada en el padrón oficial.`,
+      data: actualizado,
+    };
   }
 
-  /**
-   * Reenvía la constancia de actualización por correo para un registro específico.
-   */
-  async reenviarCorreo(id: string, usuarioId?: string, ip?: string) {
-    const registro = await this.prisma.colegiadoActualizacion.findUnique({
-      where: { id },
-    });
-    if (!registro) {
-      throw new NotFoundException('Registro de actualización no encontrado');
+  async rechazarRevision(
+    id: string,
+    dto: ResolverRevisionDto,
+    usuarioId: string,
+    ip: string,
+    userAgent?: string,
+  ) {
+    const registro = await this.prisma.colegiadoActualizacion.findUnique({ where: { id } });
+    if (!registro) throw new NotFoundException('Solicitud de actualización no encontrada');
+    if (registro.estadoRevision !== 'PENDIENTE') {
+      throw new BadRequestException(`Esta solicitud no está pendiente de revisión (estado actual: ${registro.estadoRevision}).`);
+    }
+    if (!dto.observacion?.trim()) {
+      throw new BadRequestException('Debe ingresar una observación o motivo para rechazar la solicitud.');
     }
 
+    const politica = await this.obtenerPoliticaPrivacidadActiva();
+    if (registro.emailNuevo) {
+      await this.emailService.enviarNotificacionRevision({
+        cip: registro.cip,
+        nombres: registro.nombres,
+        destino: registro.emailNuevo,
+        estado: 'RECHAZADA',
+        motivo: registro.motivoRevision || 'Revisión administrativa',
+        observacion: dto.observacion.trim(),
+        idOperacion: registro.id,
+        canalArcoEmail: politica.canalArcoEmail,
+      });
+    }
+
+    const actualizado = await this.prisma.colegiadoActualizacion.update({
+      where: { id: registro.id },
+      data: {
+        estadoRevision: 'RECHAZADA',
+        estado: 'RECHAZADO',
+        revisadoPor: usuarioId,
+        revisadoAt: new Date(),
+        observacionRevision: dto.observacion.trim(),
+      },
+    });
+
+    await this.auditService.log({
+      userId: usuarioId,
+      action: 'UPDATE',
+      entity: 'colegiado_actualizacion',
+      entityId: registro.id,
+      changes: {
+        subAction: 'RECHAZAR_REVISION',
+        cip: registro.cip,
+        estadoRevision: { old: 'PENDIENTE', new: 'RECHAZADA' },
+        observacion: dto.observacion.trim(),
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return {
+      success: true,
+      message: `Solicitud del CIP ${registro.cip} rechazada correctamente (no se modificó el padrón).`,
+      data: actualizado,
+    };
+  }
+
+  async listarBloqueosActivos() {
+    const ahora = new Date();
+    const data = await this.prisma.colegiadoSeguridadBloqueo.findMany({
+      where: {
+        activo: true,
+        bloqueadoHasta: { gt: ahora },
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+    return { total: data.length, data };
+  }
+
+  async desbloquearCipAdministrativo(
+    cip: string,
+    dto: DesbloquearCipDto,
+    usuarioId: string,
+    ip: string,
+    userAgent?: string,
+  ) {
+    const cipClean = String(cip || '').trim();
+    const res = await this.prisma.colegiadoSeguridadBloqueo.updateMany({
+      where: { cip: cipClean, activo: true },
+      data: {
+        activo: false,
+        desbloqueadoAt: new Date(),
+        desbloqueadoPor: usuarioId,
+        desbloqueadoMotivo: dto.motivo,
+      },
+    });
+
+    await this.auditService.log({
+      userId: usuarioId,
+      action: 'UPDATE',
+      entity: 'colegiado_seguridad_bloqueo',
+      entityId: cipClean,
+      changes: {
+        subAction: 'DESBLOQUEO_ADMINISTRATIVO',
+        cip: cipClean,
+        registrosDesbloqueados: res.count,
+        motivo: dto.motivo,
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return {
+      success: true,
+      desbloqueados: res.count,
+      message:
+        res.count > 0
+          ? `Bloqueo de seguridad levantado administrativamente para el CIP ${cipClean}.`
+          : `El CIP ${cipClean} no presentaba bloqueos activos.`,
+    };
+  }
+
+  async exportarTodos(
+    filtros: FiltroActualizacionesDto,
+    usuarioId?: string,
+    ip?: string,
+    userAgent?: string,
+  ) {
+    const where = this.construirWhereFiltros(filtros);
+    const registros = await this.prisma.colegiadoActualizacion.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: 5000,
+    });
+
+    // Auditar toda exportación masiva de datos personales (Ley N.º 29733)
+    if (usuarioId) {
+      await this.auditService.log({
+        userId: usuarioId,
+        action: 'CREATE',
+        entity: 'colegiado_actualizacion',
+        entityId: 'EXPORT_EXCEL',
+        changes: {
+          subAction: 'EXPORTAR_DATOS_PERSONALES',
+          totalRegistros: registros.length,
+          filtros: {
+            search: filtros.search || null,
+            fechaDesde: filtros.fechaDesde || null,
+            fechaHasta: filtros.fechaHasta || null,
+            estadoRevision: filtros.estadoRevision || null,
+          },
+        },
+        ipAddress: ip,
+        userAgent,
+      });
+    }
+
+    return registros;
+  }
+
+  async reenviarCorreo(id: string, usuarioId?: string, ip?: string, userAgent?: string) {
+    const registro = await this.prisma.colegiadoActualizacion.findUnique({ where: { id } });
+    if (!registro) throw new NotFoundException('Registro de actualización no encontrado');
     if (!registro.emailNuevo) {
       throw new BadRequestException('El colegiado no tiene un correo electrónico registrado.');
     }
 
-    // Obtener datos complementarios desde legacy si están disponibles (fechaIngreso, fechaUltimoPago, etc.)
     let fechaIngreso: string | null = null;
     let fechaUltimoPago: string | null = null;
     try {
@@ -1145,7 +2481,9 @@ export class ActualizacionDatosService {
         fechaIngreso = leg.FECHA_INGRESO ? new Date(leg.FECHA_INGRESO).toISOString().slice(0, 10) : null;
         fechaUltimoPago = esVitalicio
           ? null
-          : (leg.FECHA_ULTIMO_PAGO ? new Date(leg.FECHA_ULTIMO_PAGO).toISOString().slice(0, 10) : null);
+          : leg.FECHA_ULTIMO_PAGO
+          ? new Date(leg.FECHA_ULTIMO_PAGO).toISOString().slice(0, 10)
+          : null;
       }
     } catch (legErr: any) {
       this.logger.warn(`No se pudo consultar legacy para reenviar correo CIP ${registro.cip}: ${legErr.message}`);
@@ -1167,7 +2505,7 @@ export class ActualizacionDatosService {
       distrito: registro.distritoNuevo,
       direccion: registro.direccionNuevo,
       referencia: registro.referenciaNuevo,
-      fechaRegistro: registro.updatedAt || registro.createdAt,
+      fechaRegistro: registro.createdAt,
       idOperacion: registro.id,
     });
 
@@ -1177,60 +2515,45 @@ export class ActualizacionDatosService {
         data: { estado: 'EMAIL_ENVIADO' },
       });
 
-      // Audit Log
-      try {
-        await this.auditService.log({
-          userId: usuarioId || '00000000-0000-0000-0000-000000000001',
-          action: 'UPDATE',
-          entity: 'colegiado_actualizacion',
-          entityId: registro.id,
-          changes: {
-            reenvioCorreo: {
-              old: registro.estado,
-              new: 'EMAIL_ENVIADO',
-            },
-            emailDestino: {
-              old: null,
-              new: registro.emailNuevo,
-            },
-          },
-          ipAddress: ip,
-        });
-      } catch (auditErr: any) {
-        this.logger.warn(`Error en auditLog de reenvío de correo: ${auditErr.message}`);
-      }
+      await this.auditService.log({
+        userId: usuarioId || PORTAL_COLEGIADOS_SYSTEM_USER_ID,
+        action: 'UPDATE',
+        entity: 'colegiado_actualizacion',
+        entityId: registro.id,
+        changes: {
+          subAction: 'REENVIO_CORREO',
+          reenvioCorreo: { old: registro.estado, new: 'EMAIL_ENVIADO' },
+          emailDestino: { old: null, new: registro.emailNuevo },
+        },
+        ipAddress: ip,
+        userAgent,
+      });
 
       return {
         success: true,
         message: `Correo reenviado exitosamente a ${registro.emailNuevo}`,
         estado: 'EMAIL_ENVIADO',
       };
-    } else {
-      await this.prisma.colegiadoActualizacion.update({
-        where: { id: registro.id },
-        data: { estado: 'EMAIL_NO_ENVIADO' },
-      });
-
-      throw new BadRequestException(
-        `No se pudo enviar el correo a ${registro.emailNuevo}. Verifique el servicio SMTP o la dirección del destinatario.`,
-      );
     }
+
+    await this.prisma.colegiadoActualizacion.update({
+      where: { id: registro.id },
+      data: { estado: 'EMAIL_NO_ENVIADO' },
+    });
+
+    throw new BadRequestException(
+      `No se pudo enviar el correo a ${registro.emailNuevo}. Verifique el servicio SMTP o la dirección del destinatario.`,
+    );
   }
 
-  /**
-   * Reenvía la constancia por correo a todos los colegiados cuyos correos están pendientes
-   * o no se enviaron previamente (estado != 'EMAIL_ENVIADO').
-   */
-  async reenviarCorreosPendientes(usuarioId?: string, ip?: string) {
+  async reenviarCorreosPendientes(usuarioId?: string, ip?: string, userAgent?: string) {
     const pendientes = await this.prisma.colegiadoActualizacion.findMany({
       where: {
-        OR: [
-          { estado: 'EMAIL_NO_ENVIADO' },
-          { estado: 'ACTUALIZADO' },
-        ],
+        OR: [{ estado: 'EMAIL_NO_ENVIADO' }, { estado: 'ACTUALIZADO' }],
+        estadoRevision: { in: ['NO_REQUIERE', 'APROBADA'] },
         emailNuevo: { not: null },
       },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: { createdAt: 'desc' },
     });
 
     if (pendientes.length === 0) {
@@ -1248,12 +2571,9 @@ export class ActualizacionDatosService {
 
     for (const p of pendientes) {
       try {
-        const res = await this.reenviarCorreo(p.id, usuarioId, ip);
-        if (res.success) {
-          enviados++;
-        } else {
-          fallidos++;
-        }
+        const res = await this.reenviarCorreo(p.id, usuarioId, ip, userAgent);
+        if (res.success) enviados++;
+        else fallidos++;
       } catch (err: any) {
         fallidos++;
         errores.push({
@@ -1273,9 +2593,9 @@ export class ActualizacionDatosService {
     };
   }
 
-  // ========================================================
-  // ADMINISTRACIÓN DE PLANTILLA Y CONFIGURACIÓN DE CORREO
-  // ========================================================
+  // ============================================================================
+  // 6. ADMINISTRACIÓN DE PLANTILLA Y CONFIGURACIÓN DE CORREO
+  // ============================================================================
 
   async obtenerEmailConfig() {
     return this.emailService.obtenerConfiguracion();
@@ -1284,19 +2604,20 @@ export class ActualizacionDatosService {
   async guardarEmailConfig(
     dto: ActualizarEmailConfigDto,
     usuarioId: string,
+    username: string,
     ip: string,
     userAgent?: string,
   ) {
     const configAnterior = await this.emailService.obtenerConfiguracion();
-    const configNueva = await this.emailService.guardarConfiguracion(dto, usuarioId);
+    const configNueva = await this.emailService.guardarConfiguracion(dto, username);
 
-    // Registro inmutable de auditoría
     await this.auditService.log({
       userId: usuarioId,
-      action: 'UPDATE_EMAIL_CONFIG',
+      action: 'UPDATE',
       entity: 'actualizacion_datos_email_config',
       entityId: 'CONFIG_EMAIL_ACTUALIZACION',
       changes: {
+        subAction: 'UPDATE_EMAIL_CONFIG',
         config: {
           old: {
             asunto: configAnterior.asunto,
@@ -1323,14 +2644,15 @@ export class ActualizacionDatosService {
     };
   }
 
-  async restaurarEmailConfig(usuarioId: string, ip: string, userAgent?: string) {
-    const configRestaurada = await this.emailService.restaurarConfiguracion(usuarioId);
+  async restaurarEmailConfig(usuarioId: string, username: string, ip: string, userAgent?: string) {
+    const configRestaurada = await this.emailService.restaurarConfiguracion(username);
 
     await this.auditService.log({
       userId: usuarioId,
-      action: 'RESET_EMAIL_CONFIG',
+      action: 'UPDATE',
       entity: 'actualizacion_datos_email_config',
       entityId: 'CONFIG_EMAIL_ACTUALIZACION',
+      changes: { subAction: 'RESET_EMAIL_CONFIG' },
       ipAddress: ip,
       userAgent: userAgent || 'unknown',
     });
@@ -1346,7 +2668,24 @@ export class ActualizacionDatosService {
     return this.emailService.previsualizarHtml(dto.config, dto.datosPrueba);
   }
 
-  async probarEnvioEmail(dto: ProbarEnvioEmailDto) {
-    return this.emailService.probarEnvio(dto.destinatario, dto.config);
+  async probarEnvioEmail(dto: ProbarEnvioEmailDto, usuarioId?: string, ip?: string, userAgent?: string) {
+    const res = await this.emailService.probarEnvio(dto.destinatario, dto.config);
+    if (usuarioId) {
+      await this.auditService.log({
+        userId: usuarioId,
+        action: 'CREATE',
+        entity: 'actualizacion_datos_email_config',
+        entityId: 'PRUEBA_ENVIO_EMAIL',
+        changes: {
+          subAction: 'PROBAR_ENVIO_EMAIL',
+          destinatario: dto.destinatario,
+          simulado: res.simulado,
+          success: res.success,
+        },
+        ipAddress: ip,
+        userAgent,
+      });
+    }
+    return res;
   }
 }

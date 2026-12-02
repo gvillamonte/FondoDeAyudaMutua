@@ -1,8 +1,15 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+
+export const PORTAL_COLEGIADOS_SYSTEM_USER_ID = '00000000-0000-0000-0000-000000000001';
+const FALLBACK_SYSTEM_USER_ID = '00000000-0000-0000-0000-000000000000';
+const VALID_AUDIT_ACTIONS = new Set(['CREATE', 'UPDATE', 'DELETE']);
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class AuditService {
+  private readonly logger = new Logger(AuditService.name);
+
   constructor(private prisma: PrismaService) {}
 
   async log(params: {
@@ -10,41 +17,57 @@ export class AuditService {
     action: string;
     entity: string;
     entityId: string;
-    changes?: Record<string, { old: any; new: any }>;
+    changes?: Record<string, any>;
     ipAddress?: string;
     userAgent?: string;
   }) {
-    let resolvedUserId = params.userId;
-    if (this.prisma.databaseAvailable) {
-      try {
-        const exists = await this.prisma.usuario.findUnique({
-          where: { id: resolvedUserId },
-          select: { id: true },
-        });
-        if (!exists) {
-          const adminUser = await this.prisma.usuario.findFirst({
-            where: { rol: 'ADMINISTRADOR' },
-            select: { id: true },
-          });
-          if (adminUser) resolvedUserId = adminUser.id;
-        }
-      } catch {}
+    // Nunca reasignar silenciosamente acciones del portal o de usuarios desconocidos al primer ADMINISTRADOR.
+    const rawUserId = String(params.userId || '').trim();
+    const resolvedUserId = UUID_REGEX.test(rawUserId) ? rawUserId : FALLBACK_SYSTEM_USER_ID;
+
+    // Respetar CHECK (action IN ('CREATE', 'UPDATE', 'DELETE')) de SQL Server.
+    // Si llega una subacción descriptiva (ej. UPDATE_EMAIL_CONFIG), se normaliza a UPDATE y se guarda en changesJson.
+    const rawAction = String(params.action || 'UPDATE').toUpperCase().trim();
+    const normalizedAction = VALID_AUDIT_ACTIONS.has(rawAction)
+      ? rawAction
+      : rawAction.startsWith('DELETE') || rawAction.startsWith('REMOVE')
+      ? 'DELETE'
+      : rawAction.startsWith('CREATE') || rawAction.startsWith('INSERT')
+      ? 'CREATE'
+      : 'UPDATE';
+
+    let payloadObj: Record<string, any> | null = params.changes ? { ...params.changes } : null;
+    if (!VALID_AUDIT_ACTIONS.has(rawAction)) {
+      payloadObj = { ...(payloadObj || {}), subAction: rawAction };
+    }
+    if (!UUID_REGEX.test(rawUserId) && rawUserId) {
+      payloadObj = { ...(payloadObj || {}), actorRef: rawUserId };
+    }
+
+    let changesJson: string | null = payloadObj ? JSON.stringify(payloadObj) : null;
+    if (changesJson && changesJson.length > 3900) {
+      changesJson = JSON.stringify({
+        truncated: true,
+        preview: changesJson.slice(0, 3800),
+      });
     }
 
     try {
       return await this.prisma.auditLog.create({
         data: {
           userId: resolvedUserId,
-          action: params.action,
-          entity: params.entity,
-          entityId: params.entityId,
-          changesJson: params.changes ? JSON.stringify(params.changes) : null,
-          ipAddress: params.ipAddress || 'unknown',
-          userAgent: params.userAgent || 'unknown',
+          action: normalizedAction,
+          entity: String(params.entity || 'unknown').slice(0, 50),
+          entityId: String(params.entityId || 'unknown').slice(0, 100),
+          changesJson,
+          ipAddress: String(params.ipAddress || 'unknown').slice(0, 45),
+          userAgent: String(params.userAgent || 'unknown').slice(0, 1000),
         },
       });
     } catch (err: any) {
-      console.warn('Advertencia en AuditLog:', err.message);
+      this.logger.error(
+        `[AUDIT_FAILURE] Error al registrar audit_logs (${normalizedAction} ${params.entity}:${params.entityId}): ${err.message}`,
+      );
       return null;
     }
   }
@@ -128,10 +151,21 @@ export class AuditService {
 
     const enrichedData = data.map((log) => {
       const u = userMap.get(log.userId);
+      const shortEntityId =
+        log.entityId && log.entityId.length > 8
+          ? `#${log.entityId.split('-')[0].toUpperCase()}`
+          : `#${log.entityId || '-'}`;
+      const shortId =
+        log.id && log.id.length > 8
+          ? `#${log.id.split('-')[0].toUpperCase()}`
+          : `#${log.id}`;
+
       return {
         ...log,
+        shortEntityId,
+        shortId,
         usuarioNombre: u?.nombreCompleto || null,
-        usuarioUsername: u?.username || null,
+        usuarioUsername: u?.username ? u.username.toUpperCase() : null,
         usuarioRol: u?.rol || null,
       };
     });

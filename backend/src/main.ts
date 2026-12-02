@@ -11,6 +11,14 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const configService = app.get(ConfigService);
 
+  // Configurar trust proxy explícitamente solo cuando haya un reverse proxy confiable (Nginx/Cloudflare)
+  const trustProxyRaw = configService.get<string>('TRUST_PROXY', 'false');
+  if (trustProxyRaw === 'true' || trustProxyRaw === '1') {
+    app.getHttpAdapter().getInstance().set('trust proxy', 1);
+  } else if (/^\d+$/.test(trustProxyRaw) && Number(trustProxyRaw) > 0) {
+    app.getHttpAdapter().getInstance().set('trust proxy', Number(trustProxyRaw));
+  }
+
   app.setGlobalPrefix('api');
 
   app.use(

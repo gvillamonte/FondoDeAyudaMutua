@@ -144,7 +144,7 @@ const LINEAS_MANDATO = [
   {
     tipo: 'intro',
     texto:
-      'Su acceso está protegido por doble capa de seguridad verificada íntegramente en el servidor del CIP Cusco:',
+      'Su acceso está protegido por doble capa de seguridad verificada íntegramente en el servidor del Colegio de Ingenieros del Perú - Consejo Departamental Cusco:',
   },
   {
     tipo: 'item',
@@ -1244,7 +1244,7 @@ export default function ActualizarDatosPage() {
           </div>
 
           <div className="pt-6 mt-6 border-t border-white/15 text-[11px] text-white/85 flex items-center justify-between gap-2">
-            <span>Colegio de Ingenieros del Perú — Cusco</span>
+            <span>Colegio de Ingenieros del Perú - Consejo Departamental Cusco</span>
             <button
               type="button"
               onClick={() => setShowPoliticaModal(true)}
@@ -1435,7 +1435,7 @@ export default function ActualizarDatosPage() {
                   <div className="p-3 bg-slate-50 border border-slate-200 text-[11px] text-slate-600 leading-relaxed space-y-1">
                     <p>
                       <strong className="text-slate-800">Protección de Datos (Ley N.º 29733):</strong> Sus datos son tratados por el{' '}
-                      <strong>{politicaPrivacidad?.titularBanco || 'CIP Consejo Departamental Cusco'}</strong>.{' '}
+                      <strong>{politicaPrivacidad?.titularBanco || 'Colegio de Ingenieros del Perú - Consejo Departamental Cusco'}</strong>.{' '}
                       <button
                         type="button"
                         onClick={() => setShowPoliticaModal(true)}
@@ -2098,7 +2098,7 @@ export default function ActualizarDatosPage() {
         </div>
 
         <footer className="border-t border-slate-200 py-4 px-6 text-center text-xs text-slate-500 bg-white mt-auto shrink-0">
-          <p className="font-semibold text-slate-700">Colegio de Ingenieros del Perú — Consejo Departamental Cusco</p>
+          <p className="font-semibold text-slate-700">Colegio de Ingenieros del Perú - Consejo Departamental Cusco</p>
         </footer>
       </main>
 

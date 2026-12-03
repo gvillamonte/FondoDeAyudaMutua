@@ -35,7 +35,7 @@ interface EmailConfig {
 
 const CONFIG_INICIAL: EmailConfig = {
   asunto: 'Constancia de Actualización de Datos - CIP {{cip}} ({{nombres}})',
-  nombreRemitente: 'Colegio de Ingenieros del Perú - CD Cusco',
+  nombreRemitente: 'Colegio de Ingenieros del Perú - Consejo Departamental Cusco',
   correoRemitente: '',
   colorPrimario: '#781622',
   colorSecundario: '#1E293B',
@@ -44,14 +44,14 @@ const CONFIG_INICIAL: EmailConfig = {
   colorBorde: '#E2E8F0',
   colorAlertaBg: '#FEF2F2',
   colorAlertaTexto: '#991B1B',
-  tituloInstitucional: 'COLEGIO DE INGENIEROS DEL PERÚ',
-  subtituloInstitucional: 'Consejo Departamental Cusco',
+  tituloInstitucional: 'Colegio de Ingenieros del Perú - Consejo Departamental Cusco',
+  subtituloInstitucional: 'Actualización de Datos de Colegiados',
   mensajeBienvenida:
-    'Le confirmamos que sus datos de contacto, residencia y filiación han sido actualizados satisfactoriamente en el padrón del Colegio de Ingenieros del Perú. A continuación, se detalla el resumen de la información registrada:',
+    'Le confirmamos que sus datos de contacto, residencia y filiación han sido actualizados satisfactoriamente en el padrón del Colegio de Ingenieros del Perú - Consejo Departamental Cusco. A continuación, se detalla el resumen de la información registrada:',
   avisoSeguridad:
-    'Aviso de Seguridad: Si usted no reconoció esta operación o detecta alguna inconsistencia, por favor comuníquese de inmediato con las oficinas del Colegio de Ingenieros del Perú.',
+    'Aviso de Seguridad: Si usted no reconoció esta operación o detecta alguna inconsistencia, por favor comuníquese de inmediato con las oficinas del Colegio de Ingenieros del Perú - Consejo Departamental Cusco.',
   piePagina:
-    'Colegio de Ingenieros del Perú — Consejo Departamental Cusco\nSistema de Gestión y Actualización de Datos de Colegiados\nEste mensaje ha sido generado automáticamente, por favor no responda a esta dirección de correo.',
+    'Colegio de Ingenieros del Perú - Consejo Departamental Cusco\nEste mensaje ha sido generado automáticamente, por favor no responda a esta dirección de correo.',
   logoTipo: 'default',
   logoBase64: null,
   logoMime: 'image/jpeg',

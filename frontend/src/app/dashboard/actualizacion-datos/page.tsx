@@ -138,7 +138,7 @@ export default function QuienesActualizaronPage() {
   const [formPol, setFormPol] = useState({
     version: 'LPDP-2026-v2',
     titulo: 'Cláusula Informativa de Protección de Datos Personales (Ley N.º 29733 y D.S. N.º 016-2024-JUS)',
-    titularBanco: 'Colegio de Ingenieros del Perú — Consejo Departamental Cusco',
+    titularBanco: 'Colegio de Ingenieros del Perú - Consejo Departamental Cusco',
     domicilioTitular: '',
     codigoRnpdp: '',
     finalidadesNecesarias: '',

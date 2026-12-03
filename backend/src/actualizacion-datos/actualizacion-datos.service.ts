@@ -73,15 +73,15 @@ export const MAX_INTENTOS_AUTH_FALLIDOS = 5;
 const POLITICA_PRIVACIDAD_FALLBACK = {
   version: 'LPDP-2026-v1',
   titulo: 'Cláusula Informativa de Protección de Datos Personales (Ley N.º 29733 y D.S. N.º 016-2024-JUS)',
-  titularBanco: 'Colegio de Ingenieros del Perú — Consejo Departamental Cusco',
+  titularBanco: 'Colegio de Ingenieros del Perú - Consejo Departamental Cusco',
   domicilioTitular: 'Urb. Larapa Grande A-1, San Jerónimo, Cusco, Perú (editable desde el panel administrativo)',
   codigoRnpdp: null as string | null,
   finalidadesNecesarias:
-    'Mantener actualizado el padrón oficial de colegiados, emitir constancias y certificados de habilidad, gestionar beneficios institucionales (FAM/ISS), validar la identidad del titular y remitir notificaciones administrativas u operativas vinculadas a la colegiatura. Los campos marcados con (*) son obligatorios para completar la actualización; los demás son facultativos.',
+    'Mantener actualizado el padrón oficial de colegiados, emitir constancias y certificados de habilidad, gestionar beneficios institucionales, validar la identidad del titular y remitir notificaciones administrativas u operativas vinculadas a la colegiatura. Los campos marcados con (*) son obligatorios para completar la actualización; los demás son facultativos.',
   finalidadesOpcionales:
     'Enviar comunicaciones informativas adicionales sobre cursos, diplomados, congresos institucionales, actividades gremiales y enlaces a canales informativos de su Capítulo Profesional (autorización facultativa y revocable).',
   destinatariosTransferencias:
-    'Los datos son tratados por el CIP Consejo Departamental Cusco y, de ser estrictamente necesario para la prestación técnica del servicio (infraestructura de servidores y envío de correos electrónicos), por proveedores que actúan como encargados de tratamiento bajo deber de confidencialidad.',
+    'Los datos son tratados por el Colegio de Ingenieros del Perú - Consejo Departamental Cusco y, de ser estrictamente necesario para la prestación técnica del servicio (infraestructura de servidores y envío de correos electrónicos), por proveedores que actúan como encargados de tratamiento bajo deber de confidencialidad.',
   plazoConservacion:
     'Los datos personales del padrón colegial y su trazabilidad de cambios se conservarán durante la vigencia de la relación colegial y posteriormente por los plazos exigidos por normativa legal, estatutaria y de auditoría aplicable.',
   infoDecisionesAutomatizadas:

@@ -76,9 +76,12 @@ export interface ActualizacionEmailConfig {
 
 export const CONFIG_EMAIL_CLAVE = 'ACTUALIZACION_DATOS_EMAIL_CONFIG';
 
+export const NOMBRE_INSTITUCIONAL_OFICIAL =
+  'Colegio de Ingenieros del Perú - Consejo Departamental Cusco';
+
 export const CONFIG_EMAIL_DEFAULT: ActualizacionEmailConfig = {
   asunto: 'Constancia de Actualización de Datos - CIP {{cip}} ({{nombres}})',
-  nombreRemitente: 'Colegio de Ingenieros del Perú - CD Cusco',
+  nombreRemitente: NOMBRE_INSTITUCIONAL_OFICIAL,
   correoRemitente: '',
   colorPrimario: '#781622', // Rojo Granate CIP Cusco
   colorSecundario: '#1E293B',
@@ -87,14 +90,14 @@ export const CONFIG_EMAIL_DEFAULT: ActualizacionEmailConfig = {
   colorBorde: '#E2E8F0',
   colorAlertaBg: '#FEF2F2',
   colorAlertaTexto: '#991B1B',
-  tituloInstitucional: 'COLEGIO DE INGENIEROS DEL PERÚ',
-  subtituloInstitucional: 'Consejo Departamental Cusco',
+  tituloInstitucional: 'Colegio de Ingenieros del Perú - Consejo Departamental Cusco',
+  subtituloInstitucional: 'Actualización de Datos de Colegiados',
   mensajeBienvenida:
-    'Le confirmamos que sus datos de contacto, residencia y filiación han sido actualizados satisfactoriamente en el padrón del Colegio de Ingenieros del Perú. A continuación, se detalla el resumen de la información registrada:',
+    'Le confirmamos que sus datos de contacto, residencia y filiación han sido actualizados satisfactoriamente en el padrón del Colegio de Ingenieros del Perú - Consejo Departamental Cusco. A continuación, se detalla el resumen de la información registrada:',
   avisoSeguridad:
     'Aviso de Seguridad: Si usted no reconoció esta operación o detecta alguna inconsistencia, comuníquese de inmediato a sistemas@cipcusco.org.pe / asistsistemas@cipcusco.org.pe o al WhatsApp +51 989 142 651. Por seguridad, deberá esperar 2 horas antes de realizar otra edición (o 24 horas si supera 2 ediciones recientes).',
   piePagina:
-    'Colegio de Ingenieros del Perú — Consejo Departamental Cusco\nSistema de Gestión y Actualización de Datos de Colegiados\nEste mensaje ha sido generado automáticamente, por favor no responda a esta dirección de correo.',
+    'Colegio de Ingenieros del Perú - Consejo Departamental Cusco\nEste mensaje ha sido generado automáticamente, por favor no responda a esta dirección de correo.',
   logoTipo: 'default',
   logoBase64: null,
   logoMime: 'image/jpeg',
@@ -169,11 +172,20 @@ export class ActualizacionDatosEmailService {
             ...CONFIG_EMAIL_DEFAULT,
             ...parsed,
           };
-          if (config.subtituloInstitucional && config.subtituloInstitucional.includes('Fondo de Ayuda Mutua')) {
+          if (config.nombreRemitente && /CD\s+Cusco|Fondo de Ayuda|FAM/i.test(config.nombreRemitente)) {
+            config.nombreRemitente = NOMBRE_INSTITUCIONAL_OFICIAL;
+          }
+          if (config.tituloInstitucional && /CD\s+Cusco|Fondo de Ayuda|FAM/i.test(config.tituloInstitucional)) {
+            config.tituloInstitucional = NOMBRE_INSTITUCIONAL_OFICIAL;
+          }
+          if (config.subtituloInstitucional && /Fondo de Ayuda Mutua|FAM/i.test(config.subtituloInstitucional)) {
             config.subtituloInstitucional = config.subtituloInstitucional
               .replace(/\s*[—–-]\s*Fondo de Ayuda Mutua/gi, '')
               .replace(/Fondo de Ayuda Mutua/gi, '')
               .trim();
+          }
+          if (config.piePagina && /Fondo de Ayuda Mutua|Sistema de Gestión y Actualización|—\s*Consejo Departamental/i.test(config.piePagina)) {
+            config.piePagina = CONFIG_EMAIL_DEFAULT.piePagina;
           }
           return config;
         }
@@ -852,11 +864,7 @@ export class ActualizacionDatosEmailService {
     const datosSimulados = this.obtenerDatosEjemplo({ email: destinatario });
     const { html, attachments, subject } = await this.generarHtml(configFinal, datosSimulados, false);
 
-    const fromAddress =
-      configFinal.correoRemitente && configFinal.nombreRemitente
-        ? `"${configFinal.nombreRemitente}" <${configFinal.correoRemitente}>`
-        : this.configService.get<string>('SMTP_FROM') ||
-          `"${configFinal.nombreRemitente}" <notificaciones@cipcusco.org.pe>`;
+    const fromAddress = this.resolveFromAddress(configFinal);
 
     const mailOptions: any = {
       from: fromAddress,
@@ -905,11 +913,7 @@ export class ActualizacionDatosEmailService {
     const config = await this.obtenerConfiguracion();
     const { html, attachments, subject } = await this.generarHtml(config, datos, false);
 
-    const fromAddress =
-      config.correoRemitente && config.nombreRemitente
-        ? `"${config.nombreRemitente}" <${config.correoRemitente}>`
-        : this.configService.get<string>('SMTP_FROM') ||
-          `"${config.nombreRemitente}" <notificaciones@cipcusco.org.pe>`;
+    const fromAddress = this.resolveFromAddress(config);
 
     const mailOptions: any = {
       from: fromAddress,
@@ -952,10 +956,18 @@ export class ActualizacionDatosEmailService {
   }
 
   private resolveFromAddress(config: ActualizacionEmailConfig): string {
-    return config.correoRemitente && config.nombreRemitente
-      ? `"${config.nombreRemitente}" <${config.correoRemitente}>`
-      : this.configService.get<string>('SMTP_FROM') ||
-          `"${config.nombreRemitente}" <notificaciones@cipcusco.org.pe>`;
+    const remitenteNombre =
+      (config.nombreRemitente || NOMBRE_INSTITUCIONAL_OFICIAL)
+        .replace(/CD\s+Cusco/gi, 'Consejo Departamental Cusco')
+        .replace(/—/g, '-')
+        .trim() || NOMBRE_INSTITUCIONAL_OFICIAL;
+    if (config.correoRemitente) {
+      return `"${remitenteNombre}" <${config.correoRemitente}>`;
+    }
+    const smtpFrom = this.configService.get<string>('SMTP_FROM') || '';
+    const matchEmail = smtpFrom.match(/<([^>]+)>/);
+    const correo = matchEmail?.[1] || this.configService.get<string>('SMTP_USER') || 'notificaciones@cipcusco.org.pe';
+    return `"${remitenteNombre}" <${correo}>`;
   }
 
   /**
@@ -985,7 +997,7 @@ export class ActualizacionDatosEmailService {
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;">
     <tr>
       <td style="background:#8f0404;color:#FFFFFF;padding:20px 24px;text-align:center;">
-        <h2 style="margin:0;font-size:18px;">COLEGIO DE INGENIEROS DEL PERÚ — CD CUSCO</h2>
+        <h2 style="margin:0;font-size:16px;">Colegio de Ingenieros del Perú - Consejo Departamental Cusco</h2>
         <p style="margin:4px 0 0;font-size:12px;opacity:0.9;">Verificación de Seguridad (Código OTP)</p>
       </td>
     </tr>
@@ -998,7 +1010,7 @@ export class ActualizacionDatosEmailService {
         </div>
         <p style="margin:0 0 12px;font-size:12px;color:#475569;">Este código expira en <strong>${params.expiraMinutos} minutos</strong> y admite un máximo de 3 intentos.</p>
         <div style="background:#FFFBEB;border-left:4px solid #D97706;padding:12px;font-size:12px;color:#78350F;">
-          <strong>¿No solicitó este código?</strong> No lo comparta con nadie y comuníquese de inmediato con el CIP CD Cusco a ${soporteHtml}.
+          <strong>¿No solicitó este código?</strong> No lo comparta con nadie y comuníquese de inmediato con el Colegio de Ingenieros del Perú - Consejo Departamental Cusco a ${soporteHtml}.
         </div>
       </td>
     </tr>
@@ -1074,7 +1086,7 @@ export class ActualizacionDatosEmailService {
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;">
     <tr>
       <td style="background:#8f0404;color:#FFFFFF;padding:20px 24px;text-align:center;">
-        <h2 style="margin:0;font-size:17px;">ALERTA DE SEGURIDAD — CIP CD CUSCO</h2>
+        <h2 style="margin:0;font-size:16px;">Alerta de Seguridad - Colegio de Ingenieros del Perú - Consejo Departamental Cusco</h2>
       </td>
     </tr>
     <tr>
@@ -1083,11 +1095,11 @@ export class ActualizacionDatosEmailService {
         <p>Le informamos que el <strong>${fechaStr}</strong> se registró la siguiente operación vinculada a su expediente colegial:</p>
         <div style="background:#FEF2F2;border:1px solid #FECACA;padding:12px 16px;margin:14px 0;">
           <p style="margin:0 0 6px;"><strong>Tipo de evento:</strong> ${safeMotivo}</p>
-          <p style="margin:0 0 6px;"><strong>Nuevo correo consignado:</strong> ${safeCorreoNuevo}</p>
+          <p style="margin:0 0 6px;"><strong>Correo actual consignado:</strong> ${safeCorreoNuevo}</p>
           <p style="margin:0 0 6px;"><strong>Nuevo celular consignado:</strong> ${safeCelularNuevo}</p>
           <p style="margin:0;"><strong>Código de operación:</strong> <span style="font-family:monospace;">${safeId}</span></p>
         </div>
-        <p style="color:#991B1B;font-weight:600;">Si usted NO realizó ni autorizó esta operación, comuníquese de inmediato con el Consejo Departamental Cusco a ${soporteHtml}.</p>
+        <p style="color:#991B1B;font-weight:600;">Si usted NO realizó ni autorizó esta operación, comuníquese de inmediato con el Colegio de Ingenieros del Perú - Consejo Departamental Cusco a ${soporteHtml}.</p>
       </td>
     </tr>
   </table>
@@ -1099,7 +1111,7 @@ export class ActualizacionDatosEmailService {
       to: params.correoAnterior,
       subject,
       html,
-      text: `ALERTA DE SEGURIDAD CIP CD CUSCO: El ${fechaStr} se registró (${params.motivo}) para CIP ${params.cip}. Nuevo correo: ${params.correoNuevo || '-'}. Si usted no autorizó esto, comuníquese de inmediato a ${soporteTexto}.`,
+      text: `ALERTA DE SEGURIDAD - Colegio de Ingenieros del Perú - Consejo Departamental Cusco: El ${fechaStr} se registró (${params.motivo}) para CIP ${params.cip}. Correo actual: ${params.correoNuevo || '-'}. Si usted no autorizó esto, comuníquese de inmediato a ${soporteTexto}.`,
     };
 
     if (this.transporter) {
@@ -1160,7 +1172,7 @@ export class ActualizacionDatosEmailService {
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;margin:0 auto;background:#FFFFFF;border:1px solid #E2E8F0;">
     <tr>
       <td style="background:#8f0404;color:#FFFFFF;padding:20px 24px;text-align:center;">
-        <h2 style="margin:0;font-size:17px;">COLEGIO DE INGENIEROS DEL PERÚ — CD CUSCO</h2>
+        <h2 style="margin:0;font-size:16px;">Colegio de Ingenieros del Perú - Consejo Departamental Cusco</h2>
       </td>
     </tr>
     <tr>

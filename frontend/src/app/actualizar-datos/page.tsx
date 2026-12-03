@@ -48,6 +48,9 @@ interface PreguntaSeguridadPublica {
   id: number;
   enunciado: string;
   opciones: string[];
+  ronda?: 1 | 2;
+  preguntaEnRonda?: number;
+  totalEnRonda?: number;
 }
 
 interface PoliticaPrivacidad {
@@ -155,8 +158,8 @@ const LINEAS_MANDATO = [
   },
   {
     tipo: 'item',
-    tag: '3. Segunda Capa: Preguntas Privadas',
-    texto: 'Validación uno a uno de datos privados de su ficha (dirección, referencia domiciliaria y últimos 4 dígitos de su teléfono).',
+    tag: '3. Segunda Capa: Dos Rondas de Preguntas Privadas',
+    texto: 'Deberá responder dos rondas consecutivas de preguntas aleatorias sin repetición. El sistema validará cada respuesta en silencio; si acumula 3 fallos consecutivos se reinicia al inicio y los fallos posteriores aplican esperas progresivas (5 min, 10 min, 30 min y 24 h).',
   },
   {
     tipo: 'item',
@@ -194,10 +197,15 @@ export default function ActualizarDatosPage() {
   const [validandoCodigoAuth, setValidandoCodigoAuth] = useState(false);
   const [errorCodigoAuth, setErrorCodigoAuth] = useState('');
 
-  // Paso 3: Preguntas de seguridad UNA POR UNA (en servidor)
+  // Paso 3: Preguntas de seguridad UNA POR UNA en dos rondas consecutivas (en servidor)
   const [preguntaActualObj, setPreguntaActualObj] = useState<PreguntaSeguridadPublica | null>(null);
   const [preguntaActualNum, setPreguntaActualNum] = useState(1);
-  const [totalPreguntas, setTotalPreguntas] = useState(3);
+  const [totalPreguntas, setTotalPreguntas] = useState(4);
+  const [rondaActual, setRondaActual] = useState<number>(1);
+  const [totalRondas, setTotalRondas] = useState<number>(2);
+  const [preguntaEnRonda, setPreguntaEnRonda] = useState<number>(1);
+  const [totalEnRonda, setTotalEnRonda] = useState<number>(2);
+  const [avisoCambioRonda, setAvisoCambioRonda] = useState(false);
   const [respuestaSeleccionada, setRespuestaSeleccionada] = useState('');
   const [enviandoPregunta, setEnviandoPregunta] = useState(false);
   const [errorPregunta, setErrorPregunta] = useState('');
@@ -292,6 +300,9 @@ export default function ActualizarDatosPage() {
   }, []);
 
   useEffect(() => {
+    setCipIngreso('');
+    setDniIngreso('');
+    setCaptchaInput('');
     cargarCaptchaServidor();
 
     api
@@ -366,7 +377,7 @@ export default function ActualizarDatosPage() {
     if (reinicioPendiente.segundos <= 0) {
       const msg = reinicioPendiente.mensaje;
       setReinicioPendiente(null);
-      handleReiniciar(msg, true);
+      handleReiniciar(msg);
       return;
     }
     const t = setTimeout(() => {
@@ -412,10 +423,18 @@ export default function ActualizarDatosPage() {
   const cambioFiliacionDetectado = useMemo(() => {
     if (!colegiado) return false;
     const fNacOrig = (colegiado.fechaNacimiento || '').slice(0, 10);
-    const cambioFN = Boolean(fechaNacimiento) && fechaNacimiento.slice(0, 10) !== fNacOrig;
-    const cambioSx = Boolean(sexo) && sexo !== (colegiado.sexo || '');
+    const cambioFN = Boolean(fNacOrig) && Boolean(fechaNacimiento) && fechaNacimiento.slice(0, 10) !== fNacOrig;
+    const sexoOrig = String(colegiado.sexo || '').trim();
+    const cambioSx = Boolean(sexoOrig) && Boolean(sexo) && sexo !== sexoOrig;
     return cambioFN || cambioSx;
   }, [colegiado, fechaNacimiento, sexo]);
+
+  const cambioCorreoDetectado = useMemo(() => {
+    if (!colegiado) return false;
+    const emailOrig = (colegiado.email || '').trim().toLowerCase();
+    const emailAct = email.trim().toLowerCase();
+    return Boolean(emailAct) && emailAct !== emailOrig;
+  }, [colegiado, email]);
 
   const cambioContactoDetectado = useMemo(() => {
     if (!colegiado) return false;
@@ -425,6 +444,109 @@ export default function ActualizarDatosPage() {
     const celAct = normalizarCelularComparable(codigoPaisCelular, celular);
     return emailAct !== emailOrig || celAct !== celOrig;
   }, [colegiado, email, codigoPaisCelular, celular]);
+
+  const resumenComparativo = useMemo(() => {
+    if (!colegiado) return [];
+    const formatearSexoLabel = (val: string | null | undefined) => {
+      const s = String(val || '').trim().toUpperCase();
+      if (s === 'M') return 'Masculino';
+      if (s === 'F') return 'Femenino';
+      return s || 'Sin registro';
+    };
+    const limpiar = (v: string | null | undefined) => {
+      const s = String(v || '').trim();
+      return s || 'Sin registro';
+    };
+
+    const emailOrig = (colegiado.email || '').trim().toLowerCase();
+    const emailAct = email.trim().toLowerCase();
+    const celOrigRaw = String(colegiado.celular || '').trim();
+    const celActRaw = `${codigoPaisCelular} ${celular.trim()}`.trim();
+    const celModificado =
+      normalizarCelularComparable('', celOrigRaw) !== normalizarCelularComparable(codigoPaisCelular, celular);
+    const fnOrig = (colegiado.fechaNacimiento || '').slice(0, 10);
+    const fnAct = (fechaNacimiento || '').slice(0, 10);
+    const estCivilOrig = normalizarEstadoCivil(colegiado.estadoCivil, colegiado.estadoCivilCodigo) || colegiado.estadoCivil || '';
+    const estCivilAct = normalizarEstadoCivil(estadoCivil) || estadoCivil || '';
+
+    const filas = [
+      {
+        campo: 'Correo electrónico',
+        anterior: limpiar(emailOrig),
+        nuevo: limpiar(emailAct),
+        modificado: emailOrig !== emailAct,
+      },
+      {
+        campo: 'Teléfono celular',
+        anterior: limpiar(celOrigRaw),
+        nuevo: limpiar(celActRaw),
+        modificado: celModificado,
+      },
+      {
+        campo: 'Dirección domiciliaria',
+        anterior: limpiar(colegiado.direccion),
+        nuevo: limpiar(direccion),
+        modificado: limpiar(colegiado.direccion).toLowerCase() !== limpiar(direccion).toLowerCase(),
+      },
+      {
+        campo: 'Referencia domiciliaria',
+        anterior: limpiar(colegiado.referencia),
+        nuevo: limpiar(referencia),
+        modificado: limpiar(colegiado.referencia).toLowerCase() !== limpiar(referencia).toLowerCase(),
+      },
+      {
+        campo: 'Departamento',
+        anterior: limpiar(colegiado.departamento),
+        nuevo: limpiar(departamento),
+        modificado: limpiar(colegiado.departamento).toLowerCase() !== limpiar(departamento).toLowerCase(),
+      },
+      {
+        campo: 'Provincia',
+        anterior: limpiar(colegiado.provincia),
+        nuevo: limpiar(provincia),
+        modificado: limpiar(colegiado.provincia).toLowerCase() !== limpiar(provincia).toLowerCase(),
+      },
+      {
+        campo: 'Distrito',
+        anterior: limpiar(colegiado.distrito),
+        nuevo: limpiar(distrito),
+        modificado: limpiar(colegiado.distrito).toLowerCase() !== limpiar(distrito).toLowerCase(),
+      },
+      {
+        campo: 'Fecha de nacimiento',
+        anterior: fnOrig ? formatearFechaDisplay(fnOrig) : 'Sin registro',
+        nuevo: fnAct ? formatearFechaDisplay(fnAct) : 'Sin registro',
+        modificado: fnOrig !== fnAct,
+      },
+      {
+        campo: 'Sexo',
+        anterior: formatearSexoLabel(colegiado.sexo),
+        nuevo: formatearSexoLabel(sexo),
+        modificado: String(colegiado.sexo || '').trim().toUpperCase() !== String(sexo || '').trim().toUpperCase(),
+      },
+      {
+        campo: 'Estado civil',
+        anterior: limpiar(estCivilOrig),
+        nuevo: limpiar(estCivilAct),
+        modificado: limpiar(estCivilOrig).toLowerCase() !== limpiar(estCivilAct).toLowerCase(),
+      },
+    ];
+
+    return filas;
+  }, [
+    colegiado,
+    email,
+    codigoPaisCelular,
+    celular,
+    direccion,
+    referencia,
+    departamento,
+    provincia,
+    distrito,
+    fechaNacimiento,
+    sexo,
+    estadoCivil,
+  ]);
 
   const estadoProcesamiento = useMemo(() => {
     if (identificando) {
@@ -441,7 +563,11 @@ export default function ActualizarDatosPage() {
       return { activo: true, titulo: 'Procesando...', detalle: 'Validando el código de verificación ingresado.' };
     }
     if (enviandoPregunta) {
-      return { activo: true, titulo: 'Procesando...', detalle: 'Validando su respuesta de seguridad en el servidor.' };
+      return {
+        activo: true,
+        titulo: 'Validando respuesta...',
+        detalle: 'Por favor espere mientras verificamos su respuesta de seguridad.',
+      };
     }
     if (guardando) {
       return { activo: true, titulo: 'Procesando...', detalle: 'Guardando y verificando la actualización de sus datos.' };
@@ -516,6 +642,11 @@ export default function ActualizarDatosPage() {
       const errData = err.response?.data;
       const status = err.response?.status;
       const msgRaw = String(errData?.message || errData?.error || err.message || '');
+
+      // Regla estricta: ante cualquier error en identificación, limpiar CIP, DNI y CAPTCHA automáticamente
+      setCipIngreso('');
+      setDniIngreso('');
+      setCaptchaInput('');
 
       if (status === 429) {
         setErrorIngreso('Demasiadas solicitudes en poco tiempo. Espere un minuto e intente nuevamente.');
@@ -609,7 +740,12 @@ export default function ActualizarDatosPage() {
       const data = res.data;
       setPreguntaActualObj(data.pregunta || null);
       setPreguntaActualNum(data.preguntaActual || 1);
-      setTotalPreguntas(data.totalPreguntas || 3);
+      setTotalPreguntas(data.totalPreguntas || 4);
+      setRondaActual(data.rondaActual || data.pregunta?.ronda || 1);
+      setTotalRondas(data.totalRondas || 2);
+      setPreguntaEnRonda(data.preguntaEnRonda || data.pregunta?.preguntaEnRonda || 1);
+      setTotalEnRonda(data.totalEnRonda || data.pregunta?.totalEnRonda || 2);
+      setAvisoCambioRonda(false);
       setRespuestaSeleccionada('');
       setErrorPregunta('');
       setPaso('PREGUNTAS');
@@ -641,16 +777,25 @@ export default function ActualizarDatosPage() {
 
     setEnviandoPregunta(true);
     try {
-      const res = await api.post('/actualizacion-datos/auth/responder-pregunta', {
-        sessionToken,
-        respuesta: respuestaSeleccionada,
-      });
+      const [res] = await Promise.all([
+        api.post('/actualizacion-datos/auth/responder-pregunta', {
+          sessionToken,
+          respuesta: respuestaSeleccionada,
+        }),
+        new Promise((resolve) => setTimeout(resolve, 400)),
+      ]);
 
       const payload = res.data;
       if (!payload.completado) {
         setPreguntaActualObj(payload.pregunta || null);
         setPreguntaActualNum(payload.preguntaActual || preguntaActualNum + 1);
         setTotalPreguntas(payload.totalPreguntas || totalPreguntas);
+        setRondaActual(payload.rondaActual || payload.pregunta?.ronda || rondaActual);
+        setTotalRondas(payload.totalRondas || totalRondas);
+        setPreguntaEnRonda(payload.preguntaEnRonda || payload.pregunta?.preguntaEnRonda || 1);
+        setTotalEnRonda(payload.totalEnRonda || payload.pregunta?.totalEnRonda || 2);
+        setErrorPregunta('');
+        setAvisoCambioRonda(Boolean(payload.cambioDeRonda));
         setRespuestaSeleccionada('');
         return;
       }
@@ -707,8 +852,11 @@ export default function ActualizarDatosPage() {
       if (
         status === 403 &&
         (errData?.codigoError === 'ACCESO_DENEGADO_REINICIAR' ||
+          errData?.codigoError === 'BLOQUEO_SEGURIDAD_30M' ||
+          errData?.codigoError === 'BLOQUEO_SEGURIDAD_24H' ||
           errData?.codigoError === 'SESION_EXPIRADA' ||
-          errData?.codigoError === 'SESION_INVALIDA')
+          errData?.codigoError === 'SESION_INVALIDA' ||
+          errData?.bloqueado)
       ) {
         // Regla estricta: fallo en cualquier pregunta -> pausa informativa y reinicio en Paso 1 sin salir del portal
         programarReinicioConEspera(msg);
@@ -871,11 +1019,14 @@ export default function ActualizarDatosPage() {
       }
       setResumenExito({
         ...dataGuardada,
+        codigoVerificacion: payload?.codigoVerificacion || dataGuardada?.codigoVerificacion || '',
         requiereRevision: Boolean(payload?.requiereRevision),
         motivoRevision: payload?.motivoRevision,
         emailEnviado: payload?.emailEnviado,
         alertaCorreoAnteriorEnviada: payload?.alertaCorreoAnteriorEnviada,
         message: payload?.message,
+        avisoSeguridad: payload?.avisoSeguridad,
+        cooldownHoras: payload?.cooldownHoras,
         proximaFechaStr: payload?.proximaFechaStr,
         canalArcoEmail: payload?.canalArcoEmail || politicaPrivacidad?.canalArcoEmail,
       });
@@ -940,10 +1091,13 @@ export default function ActualizarDatosPage() {
       }
       setResumenExito({
         ...dataGuardada,
+        codigoVerificacion: payload?.codigoVerificacion || dataGuardada?.codigoVerificacion || '',
         requiereRevision: false,
         emailEnviado: payload?.emailEnviado,
         alertaCorreoAnteriorEnviada: payload?.alertaCorreoAnteriorEnviada,
         message: payload?.message,
+        avisoSeguridad: payload?.avisoSeguridad,
+        cooldownHoras: payload?.cooldownHoras,
         proximaFechaStr: payload?.proximaFechaStr,
         canalArcoEmail: payload?.canalArcoEmail || politicaPrivacidad?.canalArcoEmail,
       });
@@ -981,39 +1135,13 @@ export default function ActualizarDatosPage() {
     }
   };
 
-  const handleDescargarConstancia = () => {
-    if (!resumenExito) return;
-    const contenido = {
-      institucion: 'Colegio de Ingenieros del Perú - Consejo Departamental Cusco',
-      operacionId: resumenExito.id,
-      estado: resumenExito.requiereRevision ? 'PENDIENTE_REVISION' : 'ACTUALIZADO',
-      fechaRegistro: resumenExito.fechaActualizacion || new Date().toISOString(),
-      cip: resumenExito.cip || colegiado?.cip,
-      nombres: resumenExito.nombres || colegiado?.nombreCompleto,
-      email: resumenExito.email || email,
-      celular: resumenExito.celular || `${codigoPaisCelular} ${celular}`,
-      privacidadLey29733: {
-        versionPoliticaAceptada: resumenExito.terminosVersion || politicaPrivacidad?.version,
-        consienteComunicacionesOpcionales,
-        canalArcoEmail: resumenExito.canalArcoEmail || politicaPrivacidad?.canalArcoEmail,
-      },
-    };
-    const blob = new Blob([JSON.stringify(contenido, null, 2)], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Constancia_Actualizacion_CIP_${contenido.cip}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleReiniciar = (mensajeAlerta?: string, limpiarIdentificacion = false) => {
+  const handleReiniciar = (mensajeAlerta?: string) => {
     setReinicioPendiente(null);
     setPaso('IDENTIFICACION');
-    if (limpiarIdentificacion) {
-      setCipIngreso('');
-      setDniIngreso('');
-    }
+    // Regla estricta: siempre limpiar CIP, DNI y CAPTCHA al reiniciar el proceso
+    setCipIngreso('');
+    setDniIngreso('');
+    setCaptchaInput('');
     setSessionToken('');
     setCorreoRegistradoEnmascarado('');
     setErrorEnvioCodigo('');
@@ -1026,7 +1154,12 @@ export default function ActualizarDatosPage() {
     setMensajeGenericoEnvio('');
     setPreguntaActualObj(null);
     setPreguntaActualNum(1);
-    setTotalPreguntas(3);
+    setTotalPreguntas(4);
+    setRondaActual(1);
+    setTotalRondas(2);
+    setPreguntaEnRonda(1);
+    setTotalEnRonda(2);
+    setAvisoCambioRonda(false);
     setRespuestaSeleccionada('');
     setErrorPregunta('');
     setTieneCorreoPrevio(false);
@@ -1149,7 +1282,7 @@ export default function ActualizarDatosPage() {
                   : paso === 'CODIGO_CORREO'
                   ? 'Paso 3: Validación de código de 6 dígitos (validez 5 minutos)'
                   : paso === 'PREGUNTAS'
-                  ? `Paso 4: Segunda capa — Pregunta privada ${preguntaActualNum} de ${totalPreguntas}`
+                  ? `Paso 4: Ronda ${rondaActual} de ${totalRondas} — Verificación de identidad`
                   : paso === 'FORM'
                   ? 'Paso 5: Edición de datos y declaración de privacidad'
                   : 'Paso 6: Confirmación OTP de cambio de contacto'}
@@ -1220,6 +1353,7 @@ export default function ActualizarDatosPage() {
                       <input
                         type="text"
                         inputMode="numeric"
+                        autoComplete="off"
                         maxLength={10}
                         value={cipIngreso}
                         onChange={(e) => setCipIngreso(e.target.value.replace(/\D/g, '').slice(0, 10))}
@@ -1236,6 +1370,7 @@ export default function ActualizarDatosPage() {
                       <input
                         type="text"
                         inputMode="numeric"
+                        autoComplete="off"
                         maxLength={8}
                         value={dniIngreso}
                         onChange={(e) => setDniIngreso(e.target.value.replace(/\D/g, '').slice(0, 8))}
@@ -1281,6 +1416,7 @@ export default function ActualizarDatosPage() {
                       </button>
                       <input
                         type="text"
+                        autoComplete="off"
                         maxLength={5}
                         value={captchaInput}
                         onChange={(e) => {
@@ -1474,30 +1610,39 @@ export default function ActualizarDatosPage() {
             </div>
           )}
 
-          {/* ==================== PASO 4: SEGUNDA CAPA — PREGUNTAS PRIVADAS UNA POR UNA ==================== */}
+          {/* ==================== PASO 4: SEGUNDA CAPA — DOS RONDAS DE PREGUNTAS PRIVADAS ==================== */}
           {paso === 'PREGUNTAS' && preguntaActualObj && (
             <div className="max-w-xl mx-auto w-full my-auto">
               <div className="bg-white border border-slate-300 shadow-xl overflow-hidden">
                 <div className="px-6 py-5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
                   <div>
                     <span className="text-[11px] font-bold uppercase tracking-wider text-[#ac0505] block">
-                      Paso 4 de 5: Segunda Capa de Seguridad ({preguntaActualNum} de {totalPreguntas})
+                      Paso 4 de 5: Ronda {rondaActual} de {totalRondas}
                     </span>
-                    <h3 className="text-base font-bold text-slate-900">Verificación de Datos Privados</h3>
+                    <h3 className="text-base font-bold text-slate-900">Verificación de Identidad</h3>
                   </div>
-                  <span className="px-2.5 py-1 text-xs font-mono font-bold bg-[#8f0404] text-white">
-                    {preguntaActualNum} / {totalPreguntas}
+                  <span className="px-2.5 py-1 text-xs font-bold bg-[#8f0404] text-white shrink-0">
+                    Ronda {rondaActual} / {totalRondas}
                   </span>
                 </div>
 
                 <form onSubmit={handleResponderPregunta} className="p-6 sm:p-8 space-y-5">
+                  {avisoCambioRonda && (
+                    <div className="p-3 bg-emerald-50 border border-emerald-300 text-xs text-emerald-900 font-medium">
+                      Ronda 1 completada. Ahora continúe con la Ronda {rondaActual} de verificación.
+                    </div>
+                  )}
+
                   <div className="p-3 bg-amber-50 border border-amber-300 text-xs text-amber-950">
-                    <strong>Importante:</strong> Responda con exactitud según su registro oficial. Si se equivoca en alguna pregunta, el acceso se denegará y deberá reiniciar desde el Paso 1.
+                    <strong>Importante:</strong> Responda con exactitud las preguntas de verificación según su registro oficial. El sistema validará cada respuesta y continuará automáticamente. Si acumula 3 fallos consecutivos, el proceso se reiniciará al inicio (CIP y DNI) y los fallos posteriores aplicarán bloqueos progresivos (5 min, 10 min, 30 min y 24 h).
                   </div>
 
                   {errorPregunta && (
-                    <div className="p-3 bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">
-                      {errorPregunta}
+                    <div
+                      role="alert"
+                      className="p-3.5 bg-red-50 border border-red-300 border-l-4 border-l-red-600 text-xs sm:text-sm text-red-800 font-semibold"
+                    >
+                      ✕ {errorPregunta}
                     </div>
                   )}
 
@@ -1529,9 +1674,7 @@ export default function ActualizarDatosPage() {
                     aria-busy={enviandoPregunta}
                     className="w-full py-3.5 px-6 font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] focus:outline-none focus:ring-2 focus:ring-[#8f0404] focus:ring-offset-2 text-sm cursor-pointer transition-colors"
                   >
-                    {preguntaActualNum < totalPreguntas
-                      ? 'Confirmar y Siguiente Pregunta →'
-                      : 'Confirmar y Acceder al Formulario →'}
+                    {enviandoPregunta ? 'Validando respuesta...' : 'Validar Respuesta y Continuar →'}
                   </button>
                 </form>
               </div>
@@ -1601,6 +1744,58 @@ export default function ActualizarDatosPage() {
                     </div>
                   )}
 
+                  {/* Casillas de Aceptación (Ubicadas al inicio del formulario, sin corchetes ni formato técnico) */}
+                  <div className="p-5 border border-slate-300 bg-slate-50 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                        Declaración Jurada y Autorización de Datos Personales
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => setShowPoliticaModal(true)}
+                        className="text-xs font-bold text-[#8f0404] underline cursor-pointer"
+                      >
+                        Leer Aviso de Privacidad (Ley N.º 29733)
+                      </button>
+                    </div>
+                    {politicaPrivacidad?.textoDeclaracionJurada && (
+                      <p className="text-xs text-slate-700 leading-relaxed">{politicaPrivacidad.textoDeclaracionJurada}</p>
+                    )}
+                    <label
+                      className={`flex items-start gap-3 cursor-pointer p-3.5 bg-white border transition-colors ${
+                        aceptoTerminos ? 'border-emerald-400 bg-emerald-50/40' : 'border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={aceptoTerminos}
+                        onChange={(e) => setAceptoTerminos(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[#8f0404] shrink-0"
+                      />
+                      <span className="text-xs sm:text-sm text-slate-900 leading-snug">
+                        <strong className="text-[#8f0404]">Aceptación obligatoria <span className="text-red-600">*</span>:</strong>{' '}
+                        He leído el Aviso de Privacidad y acepto la Declaración Jurada de Veracidad de los datos que voy a registrar o actualizar.
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-3 cursor-pointer p-3.5 bg-white border border-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={consienteComunicacionesOpcionales}
+                        onChange={(e) => setConsienteComunicacionesOpcionales(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[#8f0404] shrink-0"
+                      />
+                      <span className="text-xs sm:text-sm text-slate-700 leading-snug">
+                        <strong className="text-slate-800">Autorización opcional:</strong>{' '}
+                        Deseo recibir comunicaciones informativas sobre cursos, congresos y actividades del capítulo.
+                      </span>
+                    </label>
+                    {!aceptoTerminos && (
+                      <p className="text-xs text-amber-800 font-medium">
+                        Debe marcar la casilla obligatoria para poder guardar sus datos.
+                      </p>
+                    )}
+                  </div>
+
                   {/* Sección 1: Contacto */}
                   <div className="bg-slate-50/70 p-5 border border-slate-200 space-y-4">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-[#ac0505]">
@@ -1662,23 +1857,18 @@ export default function ActualizarDatosPage() {
                       </div>
                     </div>
 
-                    {cambioContactoDetectado && tieneCorreoPrevio && (
-                      <div className="p-3.5 bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-2">
-                        <p>
-                          <strong>Confirmación de cambio de contacto:</strong> Se enviará un código OTP a{' '}
-                          <strong className="font-mono">{emailAnteriorEnmascarado}</strong> para autorizar este cambio.
-                        </p>
-                        <label className="flex items-start gap-2.5 cursor-pointer pt-1 border-t border-amber-200">
-                          <input
-                            type="checkbox"
-                            checked={sinAccesoCorreoAnterior}
-                            onChange={(e) => setSinAccesoCorreoAnterior(e.target.checked)}
-                            className="mt-0.5 w-4 h-4"
-                          />
-                          <span>
-                            Derivar a <strong>revisión administrativa</strong> si no puede confirmar con su correo anterior.
-                          </span>
-                        </label>
+                    {cambioContactoDetectado && (
+                      <div className="p-3.5 bg-amber-50 border border-amber-300 text-xs text-amber-950 leading-relaxed">
+                        {cambioCorreoDetectado ? (
+                          <p>
+                            <strong>Confirmación de cambio de correo electrónico:</strong> Al confirmar el guardado, se enviará un código de verificación de 6 dígitos al <strong>nuevo correo ingresado</strong> para comprobar su acceso y aplicar el cambio de inmediato.
+                          </p>
+                        ) : (
+                          <p>
+                            <strong>Confirmación de cambio de número celular:</strong> Al confirmar el guardado, se enviará un código de verificación de 6 dígitos a su correo registrado{' '}
+                            {emailAnteriorEnmascarado ? <strong className="font-mono">{emailAnteriorEnmascarado}</strong> : ''} para autorizar este cambio.
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1830,42 +2020,19 @@ export default function ActualizarDatosPage() {
                     </div>
                   </div>
 
-                  {/* Sección 4: Ley N.º 29733 */}
-                  <div className="p-5 border border-slate-300 bg-slate-50 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-900">
-                        4. Declaración Jurada y Protección de Datos (Ley N.º 29733)
-                      </h4>
-                      <button type="button" onClick={() => setShowPoliticaModal(true)} className="text-xs font-bold text-[#8f0404] underline">
-                        Ver Cláusula Informativa (Art. 18) — {politicaPrivacidad?.version || 'LPDP'}
-                      </button>
-                    </div>
-                    <p className="text-xs text-slate-700">{politicaPrivacidad?.textoDeclaracionJurada}</p>
-                    <label className="flex items-start gap-3 cursor-pointer p-3 bg-white border border-slate-200">
-                      <input type="checkbox" checked={aceptoTerminos} onChange={(e) => setAceptoTerminos(e.target.checked)} className="mt-0.5 w-4 h-4" />
-                      <span className="text-xs font-bold text-slate-900">
-                        [Obligatorio] He leído la Cláusula Informativa y acepto la Declaración Jurada de Veracidad.
-                      </span>
-                    </label>
-                    <label className="flex items-start gap-3 cursor-pointer p-3 bg-white border border-slate-200">
-                      <input
-                        type="checkbox"
-                        checked={consienteComunicacionesOpcionales}
-                        onChange={(e) => setConsienteComunicacionesOpcionales(e.target.checked)}
-                        className="mt-0.5 w-4 h-4"
-                      />
-                      <span className="text-xs text-slate-700">
-                        <strong>[Opcional]</strong> Autorizo comunicaciones informativas adicionales sobre cursos, congresos y actividades del capítulo.
-                      </span>
-                    </label>
-                  </div>
-
                   <div className="pt-2 flex flex-col sm:flex-row items-center justify-end gap-3 border-t border-slate-200">
-                    <button type="button" onClick={() => handleReiniciar()} className="w-full sm:w-auto px-5 py-2.5 border border-slate-300 text-sm font-semibold bg-white">
+                    <button
+                      type="button"
+                      onClick={() => handleReiniciar()}
+                      className="w-full sm:w-auto px-5 py-2.5 border border-slate-300 text-sm font-semibold bg-white hover:bg-slate-50 text-slate-700 cursor-pointer"
+                    >
                       Cancelar
                     </button>
-                    <button type="submit" className="w-full sm:w-auto px-6 py-2.5 text-white text-sm font-bold bg-[#ac0505] hover:bg-[#8f0404]">
-                      Revisar y Guardar →
+                    <button
+                      type="submit"
+                      className="w-full sm:w-auto px-6 py-2.5 text-white text-sm font-bold bg-[#ac0505] hover:bg-[#8f0404] cursor-pointer transition-colors"
+                    >
+                      Guardar datos →
                     </button>
                   </div>
                 </form>
@@ -1958,43 +2125,140 @@ export default function ActualizarDatosPage() {
         </div>
       )}
 
-      {/* MODAL CONFIRMACIÓN */}
+      {/* MODAL CONFIRMACIÓN CON RESUMEN COMPLETO (ANTES Y DESPUÉS DE TODOS LOS DATOS) */}
       {showConfirmModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="max-w-lg w-full bg-white border border-slate-300 shadow-2xl overflow-hidden">
-            <div className="px-6 py-4 border-b bg-slate-50 flex justify-between">
-              <h3 className="font-bold text-sm">Confirmar Datos</h3>
-              <button type="button" onClick={() => setShowConfirmModal(false)}>✕</button>
-            </div>
-            <div className="p-6 space-y-3 text-xs">
-              <p><strong>Correo:</strong> {email} • <strong>Celular:</strong> {codigoPaisCelular} {celular}</p>
-              <p><strong>Dirección:</strong> {direccion || 'Sin especificar'}</p>
-              {errorGuardar && <div className="p-3 bg-red-50 border border-red-200 text-red-700 font-semibold">✕ {errorGuardar}</div>}
-            </div>
-            <div className="px-6 py-4 bg-slate-50 border-t flex justify-end gap-2">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 overflow-y-auto">
+          <div className="max-w-3xl w-full bg-white border border-slate-300 shadow-2xl overflow-hidden my-6">
+            <div className="px-6 py-4 border-b border-slate-200 bg-[#8f0404] text-white flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-sm sm:text-base">Confirmar guardado de datos</h3>
+                <p className="text-xs text-red-100 mt-0.5">
+                  Revise el resumen completo de sus datos (antes y después) antes de confirmar.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => {
                   if (!guardando) setShowConfirmModal(false);
                 }}
-                className="px-4 py-2 text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 cursor-pointer"
+                className="font-bold px-2 py-1 text-white hover:bg-white/15 cursor-pointer"
+                aria-label="Cerrar resumen"
               >
-                Volver
+                ✕
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 text-xs max-h-[70vh] overflow-y-auto">
+              {cambioCorreoDetectado && (
+                <div className="p-4 bg-red-50 border border-red-200 border-l-4 border-l-[#8f0404] space-y-1.5">
+                  <p className="font-bold text-sm text-[#8f0404]">Cambio de correo electrónico detectado</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <div className="bg-white p-2.5 border border-slate-200">
+                      <span className="text-[11px] font-semibold text-slate-500 block">Correo anterior</span>
+                      <strong className="text-slate-800 break-all">{colegiado?.email || 'Sin registro'}</strong>
+                    </div>
+                    <div className="bg-white p-2.5 border border-emerald-300">
+                      <span className="text-[11px] font-semibold text-emerald-700 block">Correo actual</span>
+                      <strong className="text-emerald-800 break-all">{email.trim().toLowerCase()}</strong>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-700 pt-1">
+                    <strong>Datos modificados:</strong>{' '}
+                    {resumenComparativo
+                      .filter((item) => item.modificado)
+                      .map((item) => item.campo)
+                      .join(', ')}
+                  </p>
+                </div>
+              )}
+
+              {!cambioCorreoDetectado && (
+                <div className="p-3 bg-slate-50 border border-slate-200 text-slate-700">
+                  <strong>Datos modificados:</strong>{' '}
+                  {resumenComparativo.some((item) => item.modificado)
+                    ? resumenComparativo
+                        .filter((item) => item.modificado)
+                        .map((item) => item.campo)
+                        .join(', ')
+                    : 'Sin modificaciones (todos los datos mantienen su valor actual)'}
+                </div>
+              )}
+
+              <div className="border border-slate-200 overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-100 border-b border-slate-300 text-slate-700">
+                      <th className="py-2.5 px-3 font-bold">Dato</th>
+                      <th className="py-2.5 px-3 font-bold">
+                        {cambioCorreoDetectado ? 'Correo anterior' : 'Valor anterior'}
+                      </th>
+                      <th className="py-2.5 px-3 font-bold">
+                        {cambioCorreoDetectado ? 'Correo actual' : 'Valor actual'}
+                      </th>
+                      <th className="py-2.5 px-3 font-bold text-center">Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {resumenComparativo.map((fila) => (
+                      <tr
+                        key={fila.campo}
+                        className={`border-b border-slate-200 ${fila.modificado ? 'bg-amber-50/50' : 'bg-white'}`}
+                      >
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">{fila.campo}</td>
+                        <td className="py-2.5 px-3 text-slate-600 break-all">{fila.anterior}</td>
+                        <td
+                          className={`py-2.5 px-3 break-all ${
+                            fila.modificado ? 'font-bold text-emerald-800' : 'text-slate-700'
+                          }`}
+                        >
+                          {fila.nuevo}
+                        </td>
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                          {fila.modificado ? (
+                            <span className="inline-block px-2 py-0.5 text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                              Modificado
+                            </span>
+                          ) : (
+                            <span className="inline-block px-2 py-0.5 text-[11px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                              Sin cambios
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {errorGuardar && (
+                <div className="p-3 bg-red-50 border border-red-200 text-red-700 font-semibold">✕ {errorGuardar}</div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!guardando) setShowConfirmModal(false);
+                }}
+                className="px-5 py-2.5 text-xs sm:text-sm font-semibold border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 cursor-pointer"
+              >
+                Cancelar
               </button>
               <button
                 type="button"
                 onClick={handleConfirmarGuardar}
                 aria-busy={guardando}
-                className="px-5 py-2 text-xs font-bold text-white bg-[#16A34A] hover:bg-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#16A34A] focus:ring-offset-2 cursor-pointer transition-colors"
+                className="px-6 py-2.5 text-xs sm:text-sm font-bold text-white bg-[#16A34A] hover:bg-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#16A34A] focus:ring-offset-2 cursor-pointer transition-colors"
               >
-                Confirmar y Enviar
+                Confirmar y Guardar
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* MODAL ÉXITO */}
+      {/* MODAL ÉXITO (SIN DESCARGA DE ARCHIVO JSON) */}
       {showSuccessModal && resumenExito && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4">
           <div className="max-w-lg w-full bg-white border border-slate-300 shadow-2xl overflow-hidden">
@@ -2002,16 +2266,41 @@ export default function ActualizarDatosPage() {
               <h3 className="text-base font-bold text-slate-900">
                 {resumenExito.requiereRevision ? 'Solicitud en Revisión Administrativa' : '¡Actualización Exitosa!'}
               </h3>
-              <p className="text-xs text-slate-600 mt-1">{resumenExito.message}</p>
+              <p className="text-xs text-slate-700 mt-1.5 leading-relaxed">{resumenExito.message}</p>
             </div>
-            <div className="p-6 space-y-3 text-xs">
-              <p><strong>Operación:</strong> <span className="font-mono">{resumenExito.id}</span></p>
-              <p><strong>Correo:</strong> {resumenExito.email || email} • <strong>Celular:</strong> {resumenExito.celular}</p>
-              <div className="flex gap-2 pt-2">
-                <button type="button" onClick={handleDescargarConstancia} className="flex-1 py-2.5 text-xs font-bold border bg-white">
-                  Descargar Constancia (JSON)
-                </button>
-                <button type="button" onClick={() => handleReiniciar()} className="flex-1 py-2.5 text-xs font-bold text-white bg-[#ac0505]">
+            <div className="p-6 space-y-3 text-xs text-slate-700">
+              {resumenExito.codigoVerificacion && (
+                <div className="p-3.5 bg-slate-50 border border-slate-300 border-l-4 border-l-[#8f0404] text-center space-y-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                    Código de Verificación de Registro
+                  </span>
+                  <p className="text-lg font-mono font-extrabold tracking-widest text-[#8f0404]">
+                    {resumenExito.codigoVerificacion}
+                  </p>
+                </div>
+              )}
+              <div className="p-3 bg-slate-50 border border-slate-200 space-y-1.5">
+                <p>
+                  <strong>Código de operación:</strong> <span className="font-mono text-slate-900">{resumenExito.id}</span>
+                </p>
+                <p>
+                  <strong>Correo actual:</strong> <span className="text-slate-900 break-all">{resumenExito.email || email}</span>
+                </p>
+                <p>
+                  <strong>Teléfono celular:</strong> <span className="text-slate-900">{resumenExito.celular}</span>
+                </p>
+              </div>
+              {resumenExito.avisoSeguridad && (
+                <div className="p-3 bg-amber-50 border border-amber-200 text-amber-950 leading-relaxed">
+                  <strong>Restricción de edición:</strong> {resumenExito.avisoSeguridad}
+                </div>
+              )}
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => handleReiniciar()}
+                  className="w-full py-2.5 text-xs sm:text-sm font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] cursor-pointer transition-colors"
+                >
                   Finalizar
                 </button>
               </div>
@@ -2065,7 +2354,7 @@ export default function ActualizarDatosPage() {
               </div>
               <button
                 type="button"
-                onClick={() => handleReiniciar(reinicioPendiente.mensaje, true)}
+                onClick={() => handleReiniciar(reinicioPendiente.mensaje)}
                 className="w-full py-2.5 px-4 text-xs sm:text-sm font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] cursor-pointer"
               >
                 Volver a ingresar CIP y DNI ahora

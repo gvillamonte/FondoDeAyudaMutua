@@ -2,11 +2,15 @@ import * as crypto from 'crypto';
 
 export interface PreguntaSeguridadPublica {
   id: number;
+  ronda: 1 | 2;
+  preguntaEnRonda: number;
+  totalEnRonda: number;
   enunciado: string;
   opciones: string[];
 }
 
 export interface PreguntaSeguridadCompleta extends PreguntaSeguridadPublica {
+  clave: string;
   respuestaCorrecta: string;
 }
 
@@ -279,11 +283,31 @@ function normalizarTextoComparacion(s: string): string {
     .trim();
 }
 
+const PROVINCIAS_DISTRACTORAS = [
+  'CUSCO', 'URUBAMBA', 'CALCA', 'CANCHIS', 'LA CONVENCIÓN',
+  'ESPINAR', 'ANTA', 'QUISPICANCHI', 'CHUMBIVILCAS', 'PAUCARTAMBO',
+  'AREQUIPA', 'LIMA', 'ABANCAY', 'PUNO', 'SAN ROMÁN',
+];
+
+const DEPARTAMENTOS_DISTRACTORES = [
+  'CUSCO', 'LIMA', 'AREQUIPA', 'PUNO', 'APURÍMAC',
+  'AYACUCHO', 'MADRE DE DIOS', 'TACNA', 'MOQUEGUA', 'JUNÍN', 'LA LIBERTAD', 'PIURA',
+];
+
+const DOMINIOS_CORREO_DISTRACTORES = [
+  'gmail.com', 'hotmail.com', 'outlook.com', 'yahoo.com',
+  'yahoo.es', 'icloud.com', 'live.com', 'cipcusco.org.pe', 'proton.me',
+];
+
+function elegirFraseAleatoria(frases: string[]): string {
+  return frases[crypto.randomInt(0, frases.length)];
+}
+
 function generarDistractoresUltimos4Digitos(reales: string): string[] {
   const bloqueados = new Set<string>([reales, '0000', '1111', '1234', '4321', '9999']);
   const distractores = new Set<string>();
   let intentos = 0;
-  while (distractores.size < 3 && intentos < 100) {
+  while (distractores.size < 3 && intentos < 120) {
     intentos++;
     const cand = String(crypto.randomInt(1000, 10000));
     if (!bloqueados.has(cand)) {
@@ -293,35 +317,61 @@ function generarDistractoresUltimos4Digitos(reales: string): string[] {
   return Array.from(distractores).map((d) => `•••• ${d}`);
 }
 
+function generarDistractores3DigitosCentrales(reales: string): string[] {
+  const bloqueados = new Set<string>([reales, '000', '111', '123', '999']);
+  const distractores = new Set<string>();
+  let intentos = 0;
+  while (distractores.size < 3 && intentos < 120) {
+    intentos++;
+    const cand = String(crypto.randomInt(100, 1000));
+    if (!bloqueados.has(cand)) {
+      distractores.add(cand);
+    }
+  }
+  return Array.from(distractores).map((d) => `••• ${d} •••`);
+}
+
+interface CandidataPreguntaInterna {
+  clave: string;
+  grupo: string;
+  prioridad: 1 | 2;
+  enunciado: string;
+  opciones: string[];
+  respuestaCorrecta: string;
+}
+
 /**
- * Genera 3 preguntas de seguridad privadas en el SERVIDOR usando CSPRNG.
- * - Excluye estrictamente datos públicos del buscador CIP (año/mes de incorporación,
- *   estado de habilitación, capítulo/especialidad y dígitos del CIP).
- * - Prioriza preguntas privadas de alta intensidad:
- *   1) Dirección domiciliaria registrada
- *   2) Última referencia domiciliaria registrada
- *   3) Últimos 4 dígitos del teléfono/celular registrado
- *   4) Fecha del último pago (solo si no es Vitalicio y registra pago)
- * - Completa hasta 3 preguntas únicamente con otros datos privados del padrón
- *   (año/mes de nacimiento, distrito de domicilio, estado civil).
- * - Devuelve `completas` (solo para almacenar en BD) y `publicas` (sin `respuestaCorrecta`).
+ * Genera 2 rondas consecutivas de preguntas de seguridad aleatorias en el SERVIDOR usando CSPRNG
+ * (4 preguntas distintas en total: Ronda 1 = 2 preguntas, Ronda 2 = 2 preguntas).
+ * - Banco amplio de 14+ plantillas privadas con distractores dinámicos aleatorios en cada intento.
+ * - Garantiza cero repetición de preguntas ni de temas dentro de una misma sesión.
+ * - Excluye estrictamente datos públicos (año/mes de incorporación, habilitación, capítulo y dígitos CIP).
+ * - Devuelve `completas` (solo para BD) y `publicas` (sin `respuestaCorrecta`).
  */
 export function generarPreguntasSeguridadServidor(col: {
   direccion?: string | null;
   referencia?: string | null;
   celular?: string | null;
+  email?: string | null;
   fechaUltimoPago?: string | null;
+  fechaHabilitado?: string | null;
   fechaNacimiento?: string | null;
   esVitalicio?: boolean;
   distrito?: string | null;
+  provincia?: string | null;
+  departamento?: string | null;
   estadoCivil?: string | null;
 }): {
   completas: PreguntaSeguridadCompleta[];
   publicas: PreguntaSeguridadPublica[];
+  reserva: PreguntaSeguridadCompleta[];
 } {
-  const candidatasIntensas: Omit<PreguntaSeguridadCompleta, 'id'>[] = [];
-  const candidatasPrivadas: Omit<PreguntaSeguridadCompleta, 'id'>[] = [];
-  const candidatasRespaldo: Omit<PreguntaSeguridadCompleta, 'id'>[] = [];
+  const porGrupo = new Map<string, CandidataPreguntaInterna[]>();
+  const agregar = (c: CandidataPreguntaInterna) => {
+    const lista = porGrupo.get(c.grupo) || [];
+    lista.push(c);
+    porGrupo.set(c.grupo, lista);
+  };
 
   // 1. Dirección domiciliaria registrada
   const dirReal = String(col.direccion || '').trim();
@@ -332,8 +382,15 @@ export function generarPreguntasSeguridadServidor(col: {
         (d) => normalizarTextoComparacion(d) !== normalizarTextoComparacion(dirNorm),
       ),
     ).slice(0, 3);
-    candidatasIntensas.push({
-      enunciado: '¿Cuál es la dirección domiciliaria que figura registrada en su ficha colegial?',
+    agregar({
+      clave: 'direccion_domicilio',
+      grupo: 'direccion',
+      prioridad: 1,
+      enunciado: elegirFraseAleatoria([
+        '¿Cuál es la dirección domiciliaria que figura registrada en su ficha colegial?',
+        'Seleccione la dirección de domicilio actualmente registrada en su expediente CIP:',
+        '¿Qué dirección domiciliaria corresponde a su registro oficial en el CIP Cusco?',
+      ]),
       opciones: secureShuffle([dirNorm, ...distractoresDir]),
       respuestaCorrecta: dirNorm,
     });
@@ -348,27 +405,52 @@ export function generarPreguntasSeguridadServidor(col: {
         (r) => normalizarTextoComparacion(r) !== normalizarTextoComparacion(refNorm),
       ),
     ).slice(0, 3);
-    candidatasIntensas.push({
-      enunciado: '¿Cuál es la última referencia domiciliaria registrada en su ficha del CIP Cusco?',
+    agregar({
+      clave: 'referencia_domicilio',
+      grupo: 'referencia',
+      prioridad: 1,
+      enunciado: elegirFraseAleatoria([
+        '¿Cuál es la última referencia domiciliaria registrada en su ficha del CIP Cusco?',
+        'Seleccione la referencia de ubicación que figura en su ficha personal:',
+      ]),
       opciones: secureShuffle([refNorm, ...distractoresRef]),
       respuestaCorrecta: refNorm,
     });
   }
 
-  // 3. Últimos 4 dígitos del teléfono/celular registrado
+  // 3. Teléfono / celular registrado (dos plantillas aleatorias en el mismo grupo para variar entre intentos)
   const digitosTel = String(col.celular || '').replace(/\D/g, '');
   if (digitosTel.length >= 4) {
     const ultimos4 = digitosTel.slice(-4);
     const respDisplay = `•••• ${ultimos4}`;
-    const distractoresTel = generarDistractoresUltimos4Digitos(ultimos4);
-    candidatasIntensas.push({
-      enunciado: '¿Cuáles son los últimos 4 dígitos del número de teléfono o celular registrado en su ficha?',
-      opciones: secureShuffle([respDisplay, ...distractoresTel]),
+    agregar({
+      clave: 'telefono_ultimos_4',
+      grupo: 'telefono',
+      prioridad: 1,
+      enunciado: elegirFraseAleatoria([
+        '¿Cuáles son los últimos 4 dígitos del número de teléfono o celular registrado en su ficha?',
+        'Seleccione los 4 dígitos finales del teléfono que figura en su registro colegial:',
+      ]),
+      opciones: secureShuffle([respDisplay, ...generarDistractoresUltimos4Digitos(ultimos4)]),
       respuestaCorrecta: respDisplay,
     });
+
+    if (digitosTel.length >= 9) {
+      const tel9 = digitosTel.slice(-9);
+      const centrales3 = tel9.slice(3, 6);
+      const respCentral = `••• ${centrales3} •••`;
+      agregar({
+        clave: 'telefono_centrales_3',
+        grupo: 'telefono',
+        prioridad: 1,
+        enunciado: '¿Cuáles son los 3 dígitos centrales de su número de celular de 9 dígitos registrado?',
+        opciones: secureShuffle([respCentral, ...generarDistractores3DigitosCentrales(centrales3)]),
+        respuestaCorrecta: respCentral,
+      });
+    }
   }
 
-  // 4. Fecha del último pago (solo si NO es Vitalicio y existe fecha válida)
+  // 4. Último pago registrado (solo si NO es Vitalicio — dos variantes: fecha exacta o mes/año)
   if (!col.esVitalicio && col.fechaUltimoPago) {
     const fStr = String(col.fechaUltimoPago).slice(0, 10);
     const baseDate = new Date(`${fStr}T12:00:00Z`);
@@ -394,58 +476,141 @@ export function generarPreguntasSeguridadServidor(col: {
         if (candDisplay !== fechaRealDisplay) distFechas.add(candDisplay);
         fallbackDays += 35;
       }
-      candidatasPrivadas.push({
-        enunciado: '¿Cuál es la fecha de su último pago registrado en el CIP Cusco?',
+      agregar({
+        clave: 'ultimo_pago_fecha',
+        grupo: 'ultimo_pago',
+        prioridad: 1,
+        enunciado: elegirFraseAleatoria([
+          '¿Cuál es la fecha de su último pago registrado en el CIP Cusco?',
+          'Seleccione la fecha exacta correspondiente a su último pago en el padrón:',
+        ]),
         opciones: secureShuffle([fechaRealDisplay, ...Array.from(distFechas)]),
         respuestaCorrecta: fechaRealDisplay,
+      });
+
+      const mesPago = NOMBRES_MESES[baseDate.getUTCMonth()];
+      const anioPago = baseDate.getUTCFullYear();
+      const mesAnioReal = `${mesPago} ${anioPago}`;
+      const distMesAnio = new Set<string>();
+      for (const offMes of secureShuffle([-8, -6, -4, -3, -2, -1, 1, 2, 3, 5])) {
+        const dCand = new Date(Date.UTC(anioPago, baseDate.getUTCMonth() + offMes, 15));
+        if (dCand.getTime() <= hoy) {
+          const txt = `${NOMBRES_MESES[dCand.getUTCMonth()]} ${dCand.getUTCFullYear()}`;
+          if (txt !== mesAnioReal) {
+            distMesAnio.add(txt);
+            if (distMesAnio.size >= 3) break;
+          }
+        }
+      }
+      let fbMes = 9;
+      while (distMesAnio.size < 3) {
+        const dCand = new Date(Date.UTC(anioPago, baseDate.getUTCMonth() - fbMes, 15));
+        const txt = `${NOMBRES_MESES[dCand.getUTCMonth()]} ${dCand.getUTCFullYear()}`;
+        if (txt !== mesAnioReal) distMesAnio.add(txt);
+        fbMes += 2;
+      }
+      agregar({
+        clave: 'ultimo_pago_mes_anio',
+        grupo: 'ultimo_pago',
+        prioridad: 1,
+        enunciado: '¿En qué mes y año realizó su último pago registrado en el CIP Cusco?',
+        opciones: secureShuffle([mesAnioReal, ...Array.from(distMesAnio)]),
+        respuestaCorrecta: mesAnioReal,
       });
     }
   }
 
-  // 5 y 6. Año y mes de nacimiento (privado)
-  let yearNac = '';
-  let mesNac = '';
+  // 5. Fecha / Año / Mes / Día de nacimiento (privado — dos grupos independientes)
   if (col.fechaNacimiento) {
-    const d = new Date(col.fechaNacimiento);
+    const fNacStr = String(col.fechaNacimiento).slice(0, 10);
+    const d = new Date(`${fNacStr}T12:00:00Z`);
     const y = d.getUTCFullYear();
     const mIdx = d.getUTCMonth();
-    if (!isNaN(y) && y > 1925 && y < 2010) yearNac = String(y);
-    if (!isNaN(mIdx) && mIdx >= 0 && mIdx < 12) mesNac = NOMBRES_MESES[mIdx];
-  }
+    const dia = d.getUTCDate();
 
-  if (yearNac) {
-    const yNum = parseInt(yearNac, 10);
-    const deltas = secureShuffle([-8, -7, -6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6, 7, 8]);
-    const distSet = new Set<string>();
-    for (const d of deltas) {
-      const cand = String(yNum + d);
-      if (cand !== yearNac && yNum + d > 1925 && yNum + d < 2010) {
-        distSet.add(cand);
-        if (distSet.size >= 3) break;
+    if (!isNaN(y) && y > 1925 && y < 2010) {
+      const yearNac = String(y);
+      const deltas = secureShuffle([-8, -7, -6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6, 7, 8]);
+      const distSet = new Set<string>();
+      for (const delta of deltas) {
+        const cand = String(y + delta);
+        if (cand !== yearNac && y + delta > 1925 && y + delta < 2010) {
+          distSet.add(cand);
+          if (distSet.size >= 3) break;
+        }
       }
+      let fb = 1;
+      while (distSet.size < 3) {
+        distSet.add(String(y - 9 - fb));
+        fb++;
+      }
+      agregar({
+        clave: 'nacimiento_anio',
+        grupo: 'nacimiento_anio_fecha',
+        prioridad: 2,
+        enunciado: elegirFraseAleatoria([
+          '¿Cuál es su año de nacimiento según su registro en el padrón?',
+          'Seleccione el año de nacimiento que figura en su ficha colegial:',
+        ]),
+        opciones: secureShuffle([yearNac, ...Array.from(distSet)]),
+        respuestaCorrecta: yearNac,
+      });
+
+      const fechaNacDisplay = formatearFechaCorta(fNacStr);
+      const distFechasNac = new Set<string>();
+      for (const off of secureShuffle([-420, -210, -95, -40, 35, 110, 260, 410])) {
+        const cand = new Date(d.getTime() + off * 24 * 60 * 60 * 1000);
+        const candStr = formatearFechaCorta(cand.toISOString().slice(0, 10));
+        if (candStr !== fechaNacDisplay) {
+          distFechasNac.add(candStr);
+          if (distFechasNac.size >= 3) break;
+        }
+      }
+      agregar({
+        clave: 'nacimiento_fecha_exacta',
+        grupo: 'nacimiento_anio_fecha',
+        prioridad: 2,
+        enunciado: '¿Cuál es su fecha completa de nacimiento registrada en su ficha?',
+        opciones: secureShuffle([fechaNacDisplay, ...Array.from(distFechasNac)]),
+        respuestaCorrecta: fechaNacDisplay,
+      });
     }
-    let fb = 1;
-    while (distSet.size < 3) {
-      distSet.add(String(yNum - 9 - fb));
-      fb++;
+
+    if (!isNaN(mIdx) && mIdx >= 0 && mIdx < 12) {
+      const mesNac = NOMBRES_MESES[mIdx];
+      const distractoresMesNac = secureShuffle(NOMBRES_MESES.filter((m) => m !== mesNac)).slice(0, 3);
+      agregar({
+        clave: 'nacimiento_mes',
+        grupo: 'nacimiento_mes_dia',
+        prioridad: 2,
+        enunciado: elegirFraseAleatoria([
+          '¿En qué mes nació según su registro oficial en el padrón?',
+          'Seleccione su mes de nacimiento registrado en la ficha institucional:',
+        ]),
+        opciones: secureShuffle([mesNac, ...distractoresMesNac]),
+        respuestaCorrecta: mesNac,
+      });
     }
-    candidatasPrivadas.push({
-      enunciado: '¿Cuál es su año de nacimiento según su registro en el padrón?',
-      opciones: secureShuffle([yearNac, ...Array.from(distSet)]),
-      respuestaCorrecta: yearNac,
-    });
+
+    if (!isNaN(dia) && dia >= 1 && dia <= 31) {
+      const diaReal = `Día ${dia}`;
+      const distDias = new Set<string>();
+      while (distDias.size < 3) {
+        const cand = crypto.randomInt(1, 29);
+        if (cand !== dia) distDias.add(`Día ${cand}`);
+      }
+      agregar({
+        clave: 'nacimiento_dia',
+        grupo: 'nacimiento_mes_dia',
+        prioridad: 2,
+        enunciado: '¿Qué día del mes corresponde a su fecha de nacimiento registrada?',
+        opciones: secureShuffle([diaReal, ...Array.from(distDias)]),
+        respuestaCorrecta: diaReal,
+      });
+    }
   }
 
-  if (mesNac) {
-    const distractoresMesNac = secureShuffle(NOMBRES_MESES.filter((m) => m !== mesNac)).slice(0, 3);
-    candidatasPrivadas.push({
-      enunciado: '¿En qué mes nació según su registro oficial en el padrón?',
-      opciones: secureShuffle([mesNac, ...distractoresMesNac]),
-      respuestaCorrecta: mesNac,
-    });
-  }
-
-  // 7. Distrito de domicilio registrado (privado)
+  // 6. Distrito de domicilio registrado (privado)
   if (col.distrito && col.distrito.trim().length >= 3) {
     const distReal = col.distrito.toUpperCase().trim();
     const distractores = secureShuffle(
@@ -453,47 +618,192 @@ export function generarPreguntasSeguridadServidor(col: {
         (d) => normalizarTextoComparacion(d) !== normalizarTextoComparacion(distReal),
       ),
     ).slice(0, 3);
-    candidatasPrivadas.push({
-      enunciado: '¿En qué distrito figura registrado su domicilio en el CIP Cusco?',
+    agregar({
+      clave: 'domicilio_distrito',
+      grupo: 'distrito',
+      prioridad: 2,
+      enunciado: elegirFraseAleatoria([
+        '¿En qué distrito figura registrado su domicilio en el CIP Cusco?',
+        'Seleccione el distrito de residencia registrado en su ficha:',
+      ]),
       opciones: secureShuffle([distReal, ...distractores]),
       respuestaCorrecta: distReal,
     });
   }
 
-  // 8. Estado civil registrado (respaldo privado)
+  // 7. Provincia de domicilio registrada (privado)
+  if (col.provincia && col.provincia.trim().length >= 3) {
+    const provReal = col.provincia.toUpperCase().trim();
+    const distractores = secureShuffle(
+      PROVINCIAS_DISTRACTORAS.filter(
+        (p) => normalizarTextoComparacion(p) !== normalizarTextoComparacion(provReal),
+      ),
+    ).slice(0, 3);
+    agregar({
+      clave: 'domicilio_provincia',
+      grupo: 'provincia',
+      prioridad: 2,
+      enunciado: '¿En qué provincia figura registrado su domicilio actual en el padrón?',
+      opciones: secureShuffle([provReal, ...distractores]),
+      respuestaCorrecta: provReal,
+    });
+  }
+
+  // 8. Departamento de domicilio (privado)
+  if (col.departamento && col.departamento.trim().length >= 3) {
+    const depReal = col.departamento.toUpperCase().trim();
+    const distractores = secureShuffle(
+      DEPARTAMENTOS_DISTRACTORES.filter(
+        (d) => normalizarTextoComparacion(d) !== normalizarTextoComparacion(depReal),
+      ),
+    ).slice(0, 3);
+    agregar({
+      clave: 'domicilio_departamento',
+      grupo: 'departamento',
+      prioridad: 2,
+      enunciado: '¿En qué departamento o región está registrado su domicilio en el CIP Cusco?',
+      opciones: secureShuffle([depReal, ...distractores]),
+      respuestaCorrecta: depReal,
+    });
+  }
+
+  // 9. Estado civil registrado (privado)
   const ecReal = ESTADOS_CIVILES_OPCIONES.find(
     (ec) => normalizarTextoComparacion(ec) === normalizarTextoComparacion(col.estadoCivil || ''),
   );
   if (ecReal) {
     const distractoresEc = secureShuffle(ESTADOS_CIVILES_OPCIONES.filter((ec) => ec !== ecReal)).slice(0, 3);
-    candidatasRespaldo.push({
-      enunciado: '¿Cuál es el estado civil que figura actualmente registrado en su ficha?',
+    agregar({
+      clave: 'estado_civil',
+      grupo: 'estado_civil',
+      prioridad: 2,
+      enunciado: elegirFraseAleatoria([
+        '¿Cuál es el estado civil que figura actualmente registrado en su ficha?',
+        'Seleccione el estado civil consignado en su expediente colegial:',
+      ]),
       opciones: secureShuffle([ecReal, ...distractoresEc]),
       respuestaCorrecta: ecReal,
     });
   }
 
-  // Priorizar siempre Dirección, Referencia y Últimos 4 dígitos del teléfono, completando hasta 3
-  const seleccionBase = [
-    ...secureShuffle(candidatasIntensas),
-    ...secureShuffle(candidatasPrivadas),
-    ...secureShuffle(candidatasRespaldo),
-  ].slice(0, 3);
+  // 10. Proveedor/dominio del correo registrado (privado)
+  const emailClean = String(col.email || '').trim().toLowerCase();
+  if (emailClean.includes('@')) {
+    const dominioReal = emailClean.split('@')[1]?.trim() || '';
+    if (dominioReal.length >= 4 && dominioReal.includes('.')) {
+      const distractoresDom = secureShuffle(
+        DOMINIOS_CORREO_DISTRACTORES.filter((dom) => dom !== dominioReal),
+      ).slice(0, 3);
+      agregar({
+        clave: 'correo_dominio',
+        grupo: 'correo_dominio',
+        prioridad: 2,
+        enunciado: '¿A qué proveedor o dominio pertenece el correo electrónico registrado en su ficha?',
+        opciones: secureShuffle([dominioReal, ...distractoresDom]),
+        respuestaCorrecta: dominioReal,
+      });
+    }
+  }
 
-  const completas: PreguntaSeguridadCompleta[] = secureShuffle(seleccionBase).map((p, idx) => ({
-    id: idx + 1,
+  // 11. Mes/año de vigencia de pago/habilitación (solo si existe fechaHabilitado y no es Vitalicio)
+  if (!col.esVitalicio && col.fechaHabilitado) {
+    const fhStr = String(col.fechaHabilitado).slice(0, 10);
+    const dHab = new Date(`${fhStr}T12:00:00Z`);
+    if (!isNaN(dHab.getTime()) && dHab.getUTCFullYear() >= 2000) {
+      const vigReal = `${NOMBRES_MESES[dHab.getUTCMonth()]} ${dHab.getUTCFullYear()}`;
+      const distVig = new Set<string>();
+      for (const offMes of secureShuffle([-6, -4, -3, -2, -1, 1, 2, 3, 4, 6])) {
+        const dc = new Date(Date.UTC(dHab.getUTCFullYear(), dHab.getUTCMonth() + offMes, 15));
+        const txt = `${NOMBRES_MESES[dc.getUTCMonth()]} ${dc.getUTCFullYear()}`;
+        if (txt !== vigReal) {
+          distVig.add(txt);
+          if (distVig.size >= 3) break;
+        }
+      }
+      agregar({
+        clave: 'vigencia_mes_anio',
+        grupo: 'vigencia',
+        prioridad: 2,
+        enunciado: '¿Hasta qué mes y año figura registrada la vigencia de sus aportaciones?',
+        opciones: secureShuffle([vigReal, ...Array.from(distVig)]),
+        respuestaCorrecta: vigReal,
+      });
+    }
+  }
+
+  // Elegir exactamente 1 plantilla aleatoria por cada grupo independiente (evita preguntas duplicadas o redundantes)
+  const elegidasPrioridad1: CandidataPreguntaInterna[] = [];
+  const elegidasPrioridad2: CandidataPreguntaInterna[] = [];
+
+  for (const variantes of porGrupo.values()) {
+    const elegida = variantes[crypto.randomInt(0, variantes.length)];
+    if (elegida.prioridad === 1) elegidasPrioridad1.push(elegida);
+    else elegidasPrioridad2.push(elegida);
+  }
+
+  // Mezclar aleatoriamente todo el banco (garantizando presencia de preguntas intensas sin orden memorizable)
+  const poolMezclado = [
+    ...secureShuffle(elegidasPrioridad1),
+    ...secureShuffle(elegidasPrioridad2),
+  ];
+
+  // Seleccionar hasta 4 preguntas principales distintas (2 rondas consecutivas de 2 preguntas cada una)
+  // y conservar el resto del banco como preguntas de reserva (sin repetición) para reemplazo ante fallos.
+  const seleccionadas: CandidataPreguntaInterna[] = [];
+  const reservaCandidatas: CandidataPreguntaInterna[] = [];
+  const clavesUsadas = new Set<string>();
+  for (const cand of poolMezclado) {
+    if (clavesUsadas.has(cand.clave)) continue;
+    clavesUsadas.add(cand.clave);
+    if (seleccionadas.length < 4) {
+      seleccionadas.push(cand);
+    } else {
+      reservaCandidatas.push(cand);
+    }
+  }
+
+  const ordenFinal = secureShuffle(seleccionadas);
+  const mitad = Math.max(1, Math.ceil(ordenFinal.length / 2));
+  const totalRonda1 = Math.min(mitad, ordenFinal.length);
+  const totalRonda2 = Math.max(0, ordenFinal.length - totalRonda1);
+
+  const completas: PreguntaSeguridadCompleta[] = ordenFinal.map((p, idx) => {
+    const esRonda1 = idx < totalRonda1;
+    return {
+      id: idx + 1,
+      clave: p.clave,
+      ronda: esRonda1 ? 1 : 2,
+      preguntaEnRonda: esRonda1 ? idx + 1 : idx - totalRonda1 + 1,
+      totalEnRonda: esRonda1 ? totalRonda1 : totalRonda2,
+      enunciado: p.enunciado,
+      opciones: secureShuffle(p.opciones),
+      respuestaCorrecta: p.respuestaCorrecta,
+    };
+  });
+
+  const reserva: PreguntaSeguridadCompleta[] = secureShuffle(reservaCandidatas).map((p, idx) => ({
+    id: completas.length + idx + 1,
+    clave: p.clave,
+    ronda: 1,
+    preguntaEnRonda: 1,
+    totalEnRonda: totalRonda1,
     enunciado: p.enunciado,
     opciones: secureShuffle(p.opciones),
     respuestaCorrecta: p.respuestaCorrecta,
   }));
 
-  const publicas: PreguntaSeguridadPublica[] = completas.map(({ id, enunciado, opciones }) => ({
-    id,
-    enunciado,
-    opciones,
-  }));
+  const publicas: PreguntaSeguridadPublica[] = completas.map(
+    ({ id, ronda, preguntaEnRonda, totalEnRonda, enunciado, opciones }) => ({
+      id,
+      ronda,
+      preguntaEnRonda,
+      totalEnRonda,
+      enunciado,
+      opciones,
+    }),
+  );
 
-  return { completas, publicas };
+  return { completas, publicas, reserva };
 }
 
 export function calcularHashPolitica(politica: {
@@ -529,4 +839,82 @@ export function calcularHashPolitica(politica: {
     textoDeclaracionJurada: politica.textoDeclaracionJurada,
   });
   return crypto.createHash('sha256').update(canonico, 'utf8').digest('hex');
+}
+
+const CONECTORES_SIGLAS = new Set([
+  'DE',
+  'DEL',
+  'LA',
+  'LAS',
+  'LOS',
+  'Y',
+  'DA',
+  'DO',
+  'DOS',
+  'VAN',
+  'VON',
+]);
+
+function normalizarAlfanumericoBasico(texto: string): string {
+  return String(texto || '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ñ/gi, 'N')
+    .toUpperCase();
+}
+
+/**
+ * Genera un código de verificación oficial tipo número de seguro/expediente ofuscado:
+ * SIGLAS-MITAD1_DNI_INVERTIDA-MITAD2_DNI_INVERTIDA-ULTIMO_DIGITO_ANIO
+ * Ejemplo: "Juan Pérez Gómez" + "12345678" + 2024 -> { conGuiones: "JPG-4321-8765-4", sinGuiones: "JPG432187654" }
+ */
+export function generarCodigoVerificacionOfuscado(
+  nombreCompleto: string,
+  dni: string,
+  anio: number = new Date().getFullYear(),
+): { conGuiones: string; sinGuiones: string } {
+  const palabras = normalizarAlfanumericoBasico(nombreCompleto)
+    .split(/\s+/)
+    .map((p) => p.replace(/[^A-Z]/g, ''))
+    .filter(Boolean);
+
+  const significativas = palabras.filter((p) => !CONECTORES_SIGLAS.has(p));
+  const fuenteSiglas = significativas.length > 0 ? significativas : palabras;
+  const siglas = fuenteSiglas.map((p) => p[0]).join('') || 'CIP';
+
+  let docLimpio = normalizarAlfanumericoBasico(dni).replace(/[^A-Z0-9]/g, '');
+  if (!docLimpio) {
+    docLimpio = '00000000';
+  } else if (/^\d+$/.test(docLimpio) && docLimpio.length < 8) {
+    docLimpio = docLimpio.padStart(8, '0');
+  }
+
+  const puntoCorte = Math.floor(docLimpio.length / 2);
+  const mitad1Inv = docLimpio.slice(0, puntoCorte).split('').reverse().join('');
+  const mitad2Inv = docLimpio.slice(puntoCorte).split('').reverse().join('');
+
+  const anioValido = Number.isFinite(anio) ? Math.abs(Math.trunc(anio)) : new Date().getFullYear();
+  const digitoAnio = String(anioValido % 10);
+
+  const conGuiones = `${siglas}-${mitad1Inv}-${mitad2Inv}-${digitoAnio}`;
+  const sinGuiones = `${siglas}${mitad1Inv}${mitad2Inv}${digitoAnio}`;
+  return { conGuiones, sinGuiones };
+}
+
+/**
+ * Valida un código de verificación recalculándolo desde los datos maestros del usuario
+ * y comparando ambos valores en tiempo constante (acepta con o sin guiones).
+ */
+export function validarCodigoVerificacionOfuscado(
+  codigoIngresado: string,
+  nombreCompleto: string,
+  dni: string,
+  anio: number,
+): boolean {
+  const recibido = normalizarAlfanumericoBasico(codigoIngresado).replace(/[-\s]/g, '');
+  if (!recibido) return false;
+
+  const esperado = generarCodigoVerificacionOfuscado(nombreCompleto, dni, anio).sinGuiones;
+  return compararHashConstante(recibido, esperado);
 }

@@ -41,11 +41,20 @@ import {
   enmascararCorreo,
   generarPreguntasSeguridadServidor,
   calcularHashPolitica,
+  generarCodigoVerificacionOfuscado,
   PreguntaSeguridadCompleta,
 } from './actualizacion-datos-seguridad.helper';
 
+export const COOLDOWN_EDICION_HORAS = 2;
+export const COOLDOWN_EDICION_MS = COOLDOWN_EDICION_HORAS * 60 * 60 * 1000;
 export const COOLDOWN_ACTUALIZACION_HORAS = 24;
 export const COOLDOWN_ACTUALIZACION_MS = COOLDOWN_ACTUALIZACION_HORAS * 60 * 60 * 1000;
+export const MAX_EDICIONES_VENTANA_24H = 2;
+export const MAX_FALLOS_CONSECUTIVOS_SUAVES = 3;
+export const ESCALA_BLOQUEO_PREGUNTAS_MINUTOS = [5, 10, 30, 24 * 60] as const; // 5m -> 10m -> 30m -> 24h
+export const VENTANA_REHABILITACION_BLOQUEO_MS = 24 * 60 * 60 * 1000;
+export const BLOQUEO_FALLO_PREGUNTAS_MINUTOS = 30;
+export const BLOQUEO_FALLO_PREGUNTAS_MS = BLOQUEO_FALLO_PREGUNTAS_MINUTOS * 60 * 1000;
 export const CAPTCHA_TTL_MS = 5 * 60 * 1000;
 export const AUTH_OTP_TTL_MINUTOS = 5;
 export const AUTH_OTP_TTL_MS = AUTH_OTP_TTL_MINUTOS * 60 * 1000;
@@ -125,11 +134,14 @@ export class ActualizacionDatosService {
     minutosRestantes: number;
     tiempoTexto: string;
   } {
-    const horasRestantes = Math.floor(ms / (1000 * 60 * 60));
-    const minutosRestantes = Math.ceil((ms % (1000 * 60 * 60)) / (1000 * 60));
+    const totalMinutos = Math.max(1, Math.ceil(ms / (1000 * 60)));
+    const horasRestantes = Math.floor(totalMinutos / 60);
+    const minutosRestantes = totalMinutos % 60;
     const tiempoTexto =
       horasRestantes > 0
-        ? `${horasRestantes} hora${horasRestantes > 1 ? 's' : ''} y ${minutosRestantes} minuto${minutosRestantes > 1 ? 's' : ''}`
+        ? minutosRestantes > 0
+          ? `${horasRestantes} hora${horasRestantes > 1 ? 's' : ''} y ${minutosRestantes} minuto${minutosRestantes > 1 ? 's' : ''}`
+          : `${horasRestantes} hora${horasRestantes > 1 ? 's' : ''}`
         : `${minutosRestantes} minuto${minutosRestantes > 1 ? 's' : ''}`;
     return { horasRestantes, minutosRestantes, tiempoTexto };
   }
@@ -325,38 +337,64 @@ export class ActualizacionDatosService {
     return { bloqueado: false };
   }
 
-  verificarCooldownActualizacion(ultimaActualizacion: any) {
+  verificarCooldownActualizacion(ultimaActualizacion: any, edicionesEn24h = 1) {
     if (!ultimaActualizacion) return null;
     const fechaModificacion = new Date(ultimaActualizacion.createdAt || ultimaActualizacion.updatedAt);
     if (isNaN(fechaModificacion.getTime())) return null;
 
     const ahora = Date.now();
     const tiempoTranscurrido = ahora - fechaModificacion.getTime();
+    const superaLimiteEdiciones = edicionesEn24h >= MAX_EDICIONES_VENTANA_24H;
+    const ventanaMs = superaLimiteEdiciones ? COOLDOWN_ACTUALIZACION_MS : COOLDOWN_EDICION_MS;
 
-    if (tiempoTranscurrido >= 0 && tiempoTranscurrido < COOLDOWN_ACTUALIZACION_MS) {
-      const tiempoRestanteMs = COOLDOWN_ACTUALIZACION_MS - tiempoTranscurrido;
+    if (tiempoTranscurrido >= 0 && tiempoTranscurrido < ventanaMs) {
+      const tiempoRestanteMs = ventanaMs - tiempoTranscurrido;
       const { horasRestantes, minutosRestantes, tiempoTexto } = this.construirTextoRestante(tiempoRestanteMs);
-      const proximaFechaDisponible = new Date(fechaModificacion.getTime() + COOLDOWN_ACTUALIZACION_MS);
+      const proximaFechaDisponible = new Date(fechaModificacion.getTime() + ventanaMs);
       const proximaFechaStr = this.formatearFechaLima(proximaFechaDisponible);
 
       return {
         bloqueado: true,
-        tipo: 'COOLDOWN_24H' as const,
+        tipo: superaLimiteEdiciones ? ('BLOQUEO_24H_EDICIONES' as const) : ('COOLDOWN_2H' as const),
+        cooldownHoras: superaLimiteEdiciones ? COOLDOWN_ACTUALIZACION_HORAS : COOLDOWN_EDICION_HORAS,
         horasRestantes,
         minutosRestantes,
         tiempoTexto,
         proximaFechaStr,
         proximaFechaDisponible: proximaFechaDisponible.toISOString(),
-        mensaje: `Por motivos de seguridad y resguardo de la identidad institucional, solo se permite realizar una actualización de datos cada 24 horas. Podrá realizar una nueva actualización a partir del ${proximaFechaStr} (dentro de ${tiempoTexto}).`,
+        mensaje: superaLimiteEdiciones
+          ? `Ha alcanzado el límite de 2 ediciones recientes. Por seguridad, no podrá realizar más ediciones durante 24 horas. Podrá editar nuevamente a partir del ${proximaFechaStr} (faltan ${tiempoTexto}).`
+          : `Ya realizó una actualización reciente. Debe esperar ${COOLDOWN_EDICION_HORAS} horas antes de volver a editar sus datos. Podrá editar nuevamente a partir del ${proximaFechaStr} (faltan ${tiempoTexto}).`,
       };
     }
 
     return null;
   }
 
+  private async verificarRestriccionEdicion(cip: string, dni?: string, colegiadoId?: string) {
+    const orConds: any[] = [{ cip }];
+    if (dni) orConds.push({ dni });
+    if (colegiadoId) orConds.push({ colegiadoId });
+
+    const hace24h = new Date(Date.now() - COOLDOWN_ACTUALIZACION_MS);
+    const recientes24h = await this.prisma.colegiadoActualizacion.findMany({
+      where: {
+        OR: orConds,
+        createdAt: { gte: hace24h },
+        estadoRevision: { in: ['NO_REQUIERE', 'APROBADA'] },
+        estado: { notIn: ['ERROR_SINCRONIZACION', 'RECHAZADO'] },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: MAX_EDICIONES_VENTANA_24H + 1,
+    });
+
+    if (!recientes24h || recientes24h.length === 0) return null;
+    return this.verificarCooldownActualizacion(recientes24h[0], recientes24h.length);
+  }
+
   /**
-   * Verifica bloqueo activo de 24h en `colegiado_seguridad_bloqueos` (FAIL-CLOSED).
-   * Soporta búsqueda por `cip` y/o `identificadorHash` (correo).
+   * Verifica bloqueo activo en `colegiado_seguridad_bloqueos` (FAIL-CLOSED).
+   * Soporta bloqueo de 30 minutos por fallo en preguntas y de 24h por exceso de intentos.
    */
   async verificarBloqueoSeguridad(cip?: string | null, identificadorHash?: string | null): Promise<any | null> {
     const cipNormalized = String(cip || '').trim();
@@ -381,25 +419,46 @@ export class ActualizacionDatosService {
       if (tiempoRestanteMs > 0) {
         const { horasRestantes, minutosRestantes, tiempoTexto } = this.construirTextoRestante(tiempoRestanteMs);
         const proximaFechaStr = this.formatearFechaLima(hastaDate);
+        const esBloqueoPreguntas = rec.motivo === 'EXCESO_INTENTOS_PREGUNTAS';
         return {
           bloqueado: true,
-          tipo: 'BLOQUEO_INTENTOS_24H' as const,
+          tipo: esBloqueoPreguntas ? ('BLOQUEO_PREGUNTAS_PROGRESIVO' as const) : ('BLOQUEO_INTENTOS_24H' as const),
+          nivelBloqueo: Number(rec.intentosFallidos || 1),
           horasRestantes,
           minutosRestantes,
           tiempoTexto,
           proximaFechaStr,
           proximaFechaDisponible: hastaDate.toISOString(),
-          mensaje: `Ha superado el número máximo de intentos permitidos para validar su identidad. Por seguridad, su acceso ha sido bloqueado temporalmente por 24 horas. Podrá intentar nuevamente a partir del ${proximaFechaStr} (dentro de ${tiempoTexto}).`,
+          mensaje: esBloqueoPreguntas
+            ? `Tienes una espera activa por fallos anteriores en las preguntas de seguridad. Podrás volver a intentarlo a partir del ${proximaFechaStr} (faltan ${tiempoTexto}).`
+            : `Ha superado el número máximo de intentos permitidos para validar su identidad. Por seguridad, su acceso ha sido bloqueado temporalmente. Podrá intentar nuevamente a partir del ${proximaFechaStr} (faltan ${tiempoTexto}).`,
         };
       }
 
-      // Expiró el bloqueo: desactivación lógica (sin DELETE) para conservar trazabilidad
+      // Si expiró un bloqueo progresivo de preguntas: conservar nivelBloqueo durante 24h limpias
+      // para permitir el escalado (5m -> 10m -> 30m -> 24h) si vuelve a fallar; rehabilitar tras 24h sin fallos.
+      if (rec.motivo === 'EXCESO_INTENTOS_PREGUNTAS') {
+        const tiempoDesdeDesbloqueoMs = Date.now() - hastaDate.getTime();
+        if (tiempoDesdeDesbloqueoMs >= VENTANA_REHABILITACION_BLOQUEO_MS) {
+          await this.prisma.colegiadoSeguridadBloqueo.update({
+            where: { id: rec.id },
+            data: {
+              activo: false,
+              desbloqueadoAt: new Date(),
+              desbloqueadoMotivo: 'REHABILITACION_24H_LIMPIA',
+            },
+          });
+        }
+        return null;
+      }
+
+      // Otros bloqueos (ej. identificación): desactivación lógica al expirar
       await this.prisma.colegiadoSeguridadBloqueo.update({
         where: { id: rec.id },
         data: {
           activo: false,
           desbloqueadoAt: new Date(),
-          desbloqueadoMotivo: 'EXPIRACION_24H',
+          desbloqueadoMotivo: 'EXPIRACION_AUTOMATICA',
         },
       });
       return null;
@@ -419,6 +478,7 @@ export class ActualizacionDatosService {
     userAgent?: string;
     motivo: 'EXCESO_INTENTOS_PREGUNTAS' | 'FALLO_IDENTIFICACION' | 'EXCESO_INTENTOS_OTP';
     umbralBloqueo: number;
+    duracionBloqueoMs?: number;
     detalleInterno?: Record<string, any>;
   }) {
     const cipNormalized = params.cip ? String(params.cip).trim() : null;
@@ -444,7 +504,7 @@ export class ActualizacionDatosService {
       if (rec.bloqueadoHasta && new Date(rec.bloqueadoHasta).getTime() <= ahora) {
         await this.prisma.colegiadoSeguridadBloqueo.update({
           where: { id: rec.id },
-          data: { activo: false, desbloqueadoAt: new Date(), desbloqueadoMotivo: 'EXPIRACION_24H' },
+          data: { activo: false, desbloqueadoAt: new Date(), desbloqueadoMotivo: 'EXPIRACION_AUTOMATICA' },
         });
       } else {
         intentosActuales = Number(rec.intentosFallidos || 0);
@@ -453,7 +513,8 @@ export class ActualizacionDatosService {
 
     const nuevosIntentos = intentosActuales + 1;
     const debeBloquear = nuevosIntentos >= params.umbralBloqueo;
-    const fechaBloqueo = debeBloquear ? new Date(ahora + COOLDOWN_ACTUALIZACION_MS) : null;
+    const duracionMs = params.duracionBloqueoMs ?? COOLDOWN_ACTUALIZACION_MS;
+    const fechaBloqueo = debeBloquear ? new Date(ahora + duracionMs) : null;
 
     let savedId: string;
     if (rec && !(rec.bloqueadoHasta && new Date(rec.bloqueadoHasta).getTime() <= ahora)) {
@@ -525,6 +586,130 @@ export class ActualizacionDatosService {
         desbloqueadoMotivo: motivo,
       },
     });
+  }
+
+  private formatearDuracionBloqueo(minutos: number): string {
+    if (minutos >= 24 * 60) {
+      const horas = Math.round(minutos / 60);
+      return `${horas} horas`;
+    }
+    return `${minutos} minuto${minutos === 1 ? '' : 's'}`;
+  }
+
+  /**
+   * Lee el nivel actual de escalado progresivo (0 = normal, 1 = post-reinicio suave -> 5m,
+   * 2 -> 10m, 3 -> 30m, 4 -> 24h) para preguntas de seguridad.
+   * Rehabilita automáticamente a 0 tras 24 horas limpias desde el último evento.
+   */
+  private async obtenerNivelBloqueoPreguntas(cip?: string | null, identificadorHash?: string | null) {
+    const cipNorm = cip ? String(cip).trim() : null;
+    const idHashNorm = identificadorHash ? String(identificadorHash).trim() : null;
+    const orConds: any[] = [];
+    if (cipNorm) orConds.push({ cip: cipNorm });
+    if (idHashNorm) orConds.push({ identificadorHash: idHashNorm });
+    if (orConds.length === 0) return { nivelBloqueo: 0, record: null as any };
+
+    const rec = await this.prisma.colegiadoSeguridadBloqueo.findFirst({
+      where: { activo: true, motivo: 'EXCESO_INTENTOS_PREGUNTAS', OR: orConds },
+      orderBy: { updatedAt: 'desc' },
+    });
+    if (!rec) return { nivelBloqueo: 0, record: null as any };
+
+    const refFecha = rec.bloqueadoHasta
+      ? new Date(rec.bloqueadoHasta)
+      : rec.updatedAt
+      ? new Date(rec.updatedAt)
+      : null;
+
+    if (refFecha && !isNaN(refFecha.getTime()) && Date.now() - refFecha.getTime() >= VENTANA_REHABILITACION_BLOQUEO_MS) {
+      await this.prisma.colegiadoSeguridadBloqueo
+        .update({
+          where: { id: rec.id },
+          data: {
+            activo: false,
+            desbloqueadoAt: new Date(),
+            desbloqueadoMotivo: 'REHABILITACION_24H_LIMPIA',
+          },
+        })
+        .catch(() => {});
+      return { nivelBloqueo: 0, record: null as any };
+    }
+
+    return {
+      nivelBloqueo: Math.max(0, Number(rec.intentosFallidos || 0)),
+      record: rec,
+    };
+  }
+
+  private async guardarEstadoProgresivoPreguntas(params: {
+    cip?: string | null;
+    identificadorHash?: string | null;
+    recordExistente?: any;
+    nuevoNivel: number;
+    duracionMinutos: number | null;
+    ip: string;
+    userAgent?: string;
+    subAction: 'REINICIO_SUAVE_PREGUNTAS' | 'BLOQUEO_PROGRESIVO_PREGUNTAS';
+    detalleInterno?: Record<string, any>;
+  }) {
+    const cipNorm = params.cip ? String(params.cip).trim() : null;
+    const idHashNorm = params.identificadorHash ? String(params.identificadorHash).trim() : null;
+    const fechaBloqueo =
+      params.duracionMinutos && params.duracionMinutos > 0
+        ? new Date(Date.now() + params.duracionMinutos * 60 * 1000)
+        : null;
+
+    let savedId: string;
+    if (params.recordExistente?.id) {
+      const updated = await this.prisma.colegiadoSeguridadBloqueo.update({
+        where: { id: params.recordExistente.id },
+        data: {
+          cip: cipNorm || params.recordExistente.cip,
+          identificadorHash: idHashNorm || params.recordExistente.identificadorHash,
+          intentosFallidos: params.nuevoNivel,
+          bloqueadoHasta: fechaBloqueo,
+          ipAddress: params.ip.slice(0, 45),
+          activo: true,
+        },
+      });
+      savedId = updated.id;
+    } else {
+      const created = await this.prisma.colegiadoSeguridadBloqueo.create({
+        data: {
+          cip: cipNorm,
+          identificadorHash: idHashNorm,
+          intentosFallidos: params.nuevoNivel,
+          bloqueadoHasta: fechaBloqueo,
+          ipAddress: params.ip.slice(0, 45),
+          motivo: 'EXCESO_INTENTOS_PREGUNTAS',
+          activo: true,
+        },
+      });
+      savedId = created.id;
+    }
+
+    await this.auditService.log({
+      userId: PORTAL_COLEGIADOS_SYSTEM_USER_ID,
+      action: fechaBloqueo ? 'CREATE' : 'UPDATE',
+      entity: 'colegiado_seguridad_bloqueo',
+      entityId: savedId,
+      changes: {
+        subAction: params.subAction,
+        cip: cipNorm,
+        motivo: 'EXCESO_INTENTOS_PREGUNTAS',
+        nivelBloqueo: params.nuevoNivel,
+        duracionMinutos: params.duracionMinutos || 0,
+        bloqueadoHasta: fechaBloqueo ? fechaBloqueo.toISOString() : null,
+        ...(params.detalleInterno || {}),
+      },
+      ipAddress: params.ip,
+      userAgent: params.userAgent,
+    });
+
+    return {
+      bloqueadoHasta: fechaBloqueo,
+      proximaFechaStr: fechaBloqueo ? this.formatearFechaLima(fechaBloqueo) : null,
+    };
   }
 
   // ============================================================================
@@ -824,19 +1009,25 @@ export class ActualizacionDatosService {
       });
     }
 
-    // 6. Verificar cooldown de 24h tras actualización reciente
+    // 6. Verificar restricción de edición (2 horas tras 1 edición / 24 horas si supera 2 ediciones)
     const ultimaAct = await this.obtenerUltimaActualizacionAplicada(
       cipStr,
       dniReal,
       String(colegiado.COLEGIADO_ID),
     );
-    const cooldown = this.verificarCooldownActualizacion(ultimaAct);
+    const cooldown = await this.verificarRestriccionEdicion(
+      cipStr,
+      dniReal,
+      String(colegiado.COLEGIADO_ID),
+    );
     if (cooldown?.bloqueado) {
       throw new ForbiddenException({
         statusCode: 403,
-        codigoError: 'COOLDOWN_24H',
+        codigoError: cooldown.tipo,
         message: cooldown.mensaje,
         horasRestantes: cooldown.horasRestantes,
+        minutosRestantes: cooldown.minutosRestantes,
+        tiempoTexto: cooldown.tiempoTexto,
         proximaFechaPermitida: cooldown.proximaFechaDisponible,
       });
     }
@@ -1117,14 +1308,18 @@ export class ActualizacionDatosService {
     const ultimaAct = await this.obtenerUltimaActualizacionAplicada(sesion.cip!, undefined, sesion.colegiadoId || undefined);
     const ficha = this.construirFichaColegiado(colegiado, ultimaAct);
 
-    const { completas, publicas } = generarPreguntasSeguridadServidor({
+    const { completas, publicas, reserva } = generarPreguntasSeguridadServidor({
       direccion: ficha.direccion,
       referencia: ficha.referencia,
       celular: ficha.celular,
+      email: ficha.email,
       fechaUltimoPago: ficha.fechaUltimoPago,
+      fechaHabilitado: ficha.fechaHabilitado,
       fechaNacimiento: ficha.fechaNacimiento,
       esVitalicio: ficha.esVitalicio,
       distrito: ficha.distrito,
+      provincia: ficha.provincia,
+      departamento: ficha.departamento,
       estadoCivil: ficha.estadoCivil,
     });
 
@@ -1137,9 +1332,15 @@ export class ActualizacionDatosService {
         statusCode: 403,
         codigoError: 'DATOS_INSUFICIENTES_VALIDACION',
         message:
-          'Su ficha no cuenta con suficientes datos privados registrados para completar la verificación en línea. Acérquese a Mesa de Partes para actualizar su expediente.',
+          'Su ficha no cuenta con suficientes datos privados registrados para completar la verificación en línea. Comuníquese a sistemas@cipcusco.org.pe o al WhatsApp +51 989 142 651.',
       });
     }
+
+    const estadoPreguntas = {
+      preguntas: completas,
+      reserva,
+      fallosConsecutivos: 0,
+    };
 
     const expiraPreguntas = new Date(Date.now() + SESION_PREGUNTAS_TTL_MS);
     await this.prisma.actualizacionSesion.update({
@@ -1147,14 +1348,19 @@ export class ActualizacionDatosService {
       data: {
         estado: 'PREGUNTAS_EN_CURSO',
         otpHash: null,
-        preguntasJson: JSON.stringify(completas),
+        preguntasJson: JSON.stringify(estadoPreguntas),
         preguntaActualIdx: 0,
         expiresAt: expiraPreguntas,
       },
     });
 
+    const totalRondas = completas.some((p) => p.ronda === 2) ? 2 : 1;
     return {
       validado: true,
+      rondaActual: publicas[0].ronda || 1,
+      totalRondas,
+      preguntaEnRonda: publicas[0].preguntaEnRonda || 1,
+      totalEnRonda: publicas[0].totalEnRonda || publicas.length,
       preguntaActual: 1,
       totalPreguntas: publicas.length,
       expiraEnSegundos: Math.floor(SESION_PREGUNTAS_TTL_MS / 1000),
@@ -1163,10 +1369,11 @@ export class ActualizacionDatosService {
   }
 
   /**
-   * PASO 3: Responde preguntas de seguridad UNA POR UNA en el servidor.
-   * - Coincidencia exacta contra los datos guardados en BD.
-   * - Si se equivoca en CUALQUIERA: deniega genéricamente, invalida la sesión (DENEGADA),
-   *   registra intento fallido y obliga a reiniciar desde el Paso 1 (nuevo código).
+   * PASO 3: Responde preguntas de seguridad UNA POR UNA en el servidor con política progresiva:
+   * - 1.º y 2.º fallo consecutivo (en modo normal): informa "Respuesta equivocada" y salta a otra pregunta distinta (de reserva).
+   * - Acierto en modo normal: resetea fallosConsecutivos a 0 y avanza a la siguiente pregunta.
+   * - 3.º fallo consecutivo: bloqueo suave (0 min espera) -> reinicia al inicio para volver a ingresar CIP y DNI (nivelBloqueo = 1).
+   * - Si vuelve a fallar tras el reinicio suave: escalado progresivo estricto 5 min -> 10 min -> 30 min -> 24 horas.
    */
   async responderPregunta(dto: ResponderPreguntaDto, ip: string, userAgent: string) {
     const sesion = await this.obtenerSesionActiva(dto.sessionToken, ['PREGUNTAS_EN_CURSO']);
@@ -1179,8 +1386,18 @@ export class ActualizacionDatosService {
     }
 
     let preguntasGuardadas: PreguntaSeguridadCompleta[] = [];
+    let preguntasReserva: PreguntaSeguridadCompleta[] = [];
+    let fallosConsecutivos = 0;
+
     try {
-      preguntasGuardadas = JSON.parse(sesion.preguntasJson || '[]');
+      const parsed = JSON.parse(sesion.preguntasJson || '[]');
+      if (Array.isArray(parsed)) {
+        preguntasGuardadas = parsed;
+      } else if (parsed && typeof parsed === 'object') {
+        preguntasGuardadas = Array.isArray(parsed.preguntas) ? parsed.preguntas : [];
+        preguntasReserva = Array.isArray(parsed.reserva) ? parsed.reserva : [];
+        fallosConsecutivos = Number(parsed.fallosConsecutivos || 0);
+      }
     } catch {
       preguntasGuardadas = [];
     }
@@ -1201,9 +1418,104 @@ export class ActualizacionDatosService {
 
     const normalizar = (v: string) => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
     const coincide = normalizar(dto.respuesta) === normalizar(preguntaActual.respuestaCorrecta);
+    const totalRondas = preguntasGuardadas.some((p) => p.ronda === 2) ? 2 : 1;
 
     if (!coincide) {
-      // Regla estricta: cualquier error invalida toda la sesión y obliga a reiniciar desde Paso 1
+      const { nivelBloqueo, record: bloqueoPrevio } = await this.obtenerNivelBloqueoPreguntas(
+        sesion.cip,
+        sesion.identificadorHash,
+      );
+
+      // MODO NORMAL (nivelBloqueo === 0): tolera 1.º y 2.º fallo cambiando a otra pregunta distinta;
+      // al 3.º fallo consecutivo ejecuta reinicio suave al inicio (CIP y DNI) sin tiempo de bloqueo.
+      if (nivelBloqueo === 0) {
+        const nuevosFallos = fallosConsecutivos + 1;
+
+        if (nuevosFallos < MAX_FALLOS_CONSECUTIVOS_SUAVES && preguntasReserva.length > 0) {
+          const reemplazoRaw = preguntasReserva.shift()!;
+          const reemplazo: PreguntaSeguridadCompleta = {
+            ...reemplazoRaw,
+            ronda: preguntaActual.ronda || 1,
+            preguntaEnRonda: preguntaActual.preguntaEnRonda || idxActual + 1,
+            totalEnRonda: preguntaActual.totalEnRonda || preguntasGuardadas.length,
+          };
+          preguntasGuardadas[idxActual] = reemplazo;
+
+          const nuevoEstadoJson = JSON.stringify({
+            preguntas: preguntasGuardadas,
+            reserva: preguntasReserva,
+            fallosConsecutivos: nuevosFallos,
+          });
+
+          await this.prisma.actualizacionSesion.update({
+            where: { id: sesion.id },
+            data: {
+              preguntasJson: nuevoEstadoJson,
+              intentosPreguntas: sesion.intentosPreguntas + 1,
+            },
+          });
+
+          // Continuación silenciosa (anti-oráculo): NO indicar que la respuesta fue incorrecta;
+          // solo pasar a la siguiente pregunta distinta hasta completar o alcanzar 3 fallos consecutivos.
+          return {
+            completado: false,
+            cambioDeRonda: false,
+            rondaActual: reemplazo.ronda || 1,
+            totalRondas,
+            preguntaEnRonda: reemplazo.preguntaEnRonda || idxActual + 1,
+            totalEnRonda: reemplazo.totalEnRonda || preguntasGuardadas.length,
+            preguntaActual: idxActual + 1,
+            totalPreguntas: preguntasGuardadas.length,
+            pregunta: {
+              id: reemplazo.id,
+              ronda: reemplazo.ronda || 1,
+              preguntaEnRonda: reemplazo.preguntaEnRonda || idxActual + 1,
+              totalEnRonda: reemplazo.totalEnRonda || preguntasGuardadas.length,
+              enunciado: reemplazo.enunciado,
+              opciones: reemplazo.opciones,
+            },
+          };
+        }
+
+        // 3.º fallo consecutivo (o sin preguntas de reserva): Reinicio suave al inicio (0 min espera, nivelBloqueo = 1)
+        await this.prisma.actualizacionSesion.update({
+          where: { id: sesion.id },
+          data: {
+            estado: 'DENEGADA',
+            preguntasJson: null,
+            intentosPreguntas: sesion.intentosPreguntas + 1,
+          },
+        });
+
+        await this.guardarEstadoProgresivoPreguntas({
+          cip: sesion.cip,
+          identificadorHash: sesion.identificadorHash,
+          recordExistente: bloqueoPrevio,
+          nuevoNivel: 1,
+          duracionMinutos: null,
+          ip,
+          userAgent,
+          subAction: 'REINICIO_SUAVE_PREGUNTAS',
+          detalleInterno: {
+            fallosConsecutivos: nuevosFallos,
+            preguntaIdxFallida: idxActual + 1,
+            rondaFallida: preguntaActual.ronda || 1,
+          },
+        });
+
+        throw new ForbiddenException({
+          statusCode: 403,
+          codigoError: 'ACCESO_DENEGADO_REINICIAR',
+          reinicioSuave: true,
+          nivelBloqueo: 1,
+          minutosEspera: 0,
+          proximaFechaPermitida: null,
+          message:
+            'Ha fallado en las preguntas de seguridad (3 respuestas incorrectas consecutivas). Por seguridad, se reiniciará el proceso para que ingrese nuevamente su número de CIP y DNI.',
+        });
+      }
+
+      // MODO EN OBSERVACIÓN (nivelBloqueo >= 1): Bloqueo progresivo 5 min -> 10 min -> 30 min -> 24 horas
       await this.prisma.actualizacionSesion.update({
         where: { id: sesion.id },
         data: {
@@ -1213,38 +1525,73 @@ export class ActualizacionDatosService {
         },
       });
 
-      await this.registrarFalloSeguridadInterno({
+      const nivelAplicar = Math.min(Math.max(1, nivelBloqueo), ESCALA_BLOQUEO_PREGUNTAS_MINUTOS.length);
+      const minutosBloqueo = ESCALA_BLOQUEO_PREGUNTAS_MINUTOS[nivelAplicar - 1];
+      const siguienteNivel = Math.min(nivelAplicar + 1, ESCALA_BLOQUEO_PREGUNTAS_MINUTOS.length);
+      const textoDuracion = this.formatearDuracionBloqueo(minutosBloqueo);
+
+      const resultadoBloqueo = await this.guardarEstadoProgresivoPreguntas({
         cip: sesion.cip,
         identificadorHash: sesion.identificadorHash,
+        recordExistente: bloqueoPrevio,
+        nuevoNivel: siguienteNivel,
+        duracionMinutos: minutosBloqueo,
         ip,
         userAgent,
-        motivo: 'EXCESO_INTENTOS_PREGUNTAS',
-        umbralBloqueo: MAX_SESIONES_PREGUNTAS_FALLIDAS_24H,
-        detalleInterno: { preguntaIdxFallida: idxActual + 1 },
+        subAction: 'BLOQUEO_PROGRESIVO_PREGUNTAS',
+        detalleInterno: {
+          nivelAplicado: nivelAplicar,
+          siguienteNivel,
+          minutosBloqueo,
+          preguntaIdxFallida: idxActual + 1,
+          rondaFallida: preguntaActual.ronda || 1,
+        },
       });
 
       throw new ForbiddenException({
         statusCode: 403,
         codigoError: 'ACCESO_DENEGADO_REINICIAR',
-        message:
-          'No fue posible validar su identidad. Por motivos de seguridad, debe iniciar el proceso nuevamente solicitando un nuevo código.',
+        reinicioSuave: false,
+        nivelBloqueo: nivelAplicar,
+        minutosEspera: minutosBloqueo,
+        proximaFechaPermitida: resultadoBloqueo.bloqueadoHasta?.toISOString() || null,
+        message: `Ha fallado en la validación de las preguntas de seguridad. Por fallos reiterados, su acceso quedó bloqueado durante ${textoDuracion}. Podrá volver a intentarlo a partir del ${resultadoBloqueo.proximaFechaStr || 'tiempo indicado'}.`,
       });
     }
 
+    // RESPUESTA CORRECTA: reiniciar contador de fallos consecutivos a 0 y avanzar
     const siguienteIdx = idxActual + 1;
     if (siguienteIdx < preguntasGuardadas.length) {
+      const estadoActualizadoJson = JSON.stringify({
+        preguntas: preguntasGuardadas,
+        reserva: preguntasReserva,
+        fallosConsecutivos: 0,
+      });
+
       await this.prisma.actualizacionSesion.update({
         where: { id: sesion.id },
-        data: { preguntaActualIdx: siguienteIdx },
+        data: {
+          preguntaActualIdx: siguienteIdx,
+          preguntasJson: estadoActualizadoJson,
+        },
       });
 
       const sig = preguntasGuardadas[siguienteIdx];
+      const cambioDeRonda = (sig.ronda || 1) > (preguntaActual.ronda || 1);
       return {
         completado: false,
+        cambioDeRonda,
+        rondaActual: sig.ronda || 1,
+        totalRondas,
+        preguntaEnRonda: sig.preguntaEnRonda || siguienteIdx + 1,
+        totalEnRonda: sig.totalEnRonda || preguntasGuardadas.length,
         preguntaActual: siguienteIdx + 1,
         totalPreguntas: preguntasGuardadas.length,
         pregunta: {
           id: sig.id,
+          ronda: sig.ronda || 1,
+          preguntaEnRonda: sig.preguntaEnRonda || siguienteIdx + 1,
+          totalEnRonda: sig.totalEnRonda || preguntasGuardadas.length,
           enunciado: sig.enunciado,
           opciones: sig.opciones,
         },
@@ -1428,14 +1775,18 @@ export class ActualizacionDatosService {
     }
 
     const ultimaAct = await this.obtenerUltimaActualizacionAplicada(sesion.cip, undefined, sesion.colegiadoId || undefined);
-    const cooldown = this.verificarCooldownActualizacion(ultimaAct);
+    const cooldown = await this.verificarRestriccionEdicion(sesion.cip, undefined, sesion.colegiadoId || undefined);
     if (cooldown?.bloqueado) {
       throw new ForbiddenException({
         statusCode: 403,
         bloqueado: true,
         estadoColegiado: cooldown.tipo,
         cooldown: true,
+        cooldownHoras: cooldown.cooldownHoras,
+        horasRestantes: cooldown.horasRestantes,
+        minutosRestantes: cooldown.minutosRestantes,
         proximaFechaStr: cooldown.proximaFechaStr,
+        proximaActualizacionDisponible: cooldown.proximaFechaDisponible,
         tiempoTexto: cooldown.tiempoTexto,
         message: cooldown.mensaje,
       });
@@ -1451,10 +1802,13 @@ export class ActualizacionDatosService {
     const cambioEmail = norm.emailNuevo !== emailAnterior;
     const cambioCelular =
       this.normalizarCelularComparable(norm.celularNuevo) !== this.normalizarCelularComparable(datosActuales.celular);
+    const fechaNacActual = String(datosActuales.fechaNacimiento || '').slice(0, 10);
     const cambioFechaNac =
+      Boolean(fechaNacActual) &&
       Boolean(norm.fechaNacimientoNuevo) &&
-      String(norm.fechaNacimientoNuevo) !== String(datosActuales.fechaNacimiento || '').slice(0, 10);
-    const cambioSexo = Boolean(norm.sexoNuevo) && norm.sexoNuevo !== datosActuales.sexo;
+      String(norm.fechaNacimientoNuevo) !== fechaNacActual;
+    const sexoActual = String(datosActuales.sexo || '').trim();
+    const cambioSexo = Boolean(sexoActual) && Boolean(norm.sexoNuevo) && norm.sexoNuevo !== sexoActual;
     const cambioFiliacion = cambioFechaNac || cambioSexo;
     const sinAccesoCorreo = norm.sinAccesoCorreoAnterior && tieneCorreoPrevio;
 
@@ -1839,19 +2193,19 @@ export class ActualizacionDatosService {
   }) {
     const { datosActuales, payload, politica, ip, userAgent } = params;
 
-    // 1. Revalidar cooldown 24h justo antes de insertar
-    const ultimaAct = await this.obtenerUltimaActualizacionAplicada(
+    // 1. Revalidar restricción de edición (2h tras 1 edición / 24h tras 2 ediciones en 24h) justo antes de insertar
+    const cooldown = await this.verificarRestriccionEdicion(
       datosActuales.cip,
       datosActuales.dni,
       datosActuales.colegiadoId,
     );
-    const cooldown = this.verificarCooldownActualizacion(ultimaAct);
     if (cooldown?.bloqueado) {
       throw new ForbiddenException({
         statusCode: 403,
         bloqueado: true,
         estadoColegiado: cooldown.tipo,
         cooldown: true,
+        cooldownHoras: cooldown.cooldownHoras,
         horasRestantes: cooldown.horasRestantes,
         minutosRestantes: cooldown.minutosRestantes,
         tiempoTexto: cooldown.tiempoTexto,
@@ -1978,7 +2332,78 @@ export class ActualizacionDatosService {
       userAgent,
     });
 
-    // 6. Enviar constancia oficial al correo nuevo
+    // 6. Calcular detalle de cambios realizados (antes y después) y enviar constancia oficial al correo nuevo
+    const correoAnterior = String(datosActuales.email || '').trim().toLowerCase();
+    const cambioEmail = Boolean(correoAnterior && correoAnterior !== payload.emailNuevo);
+    const cambioCelular =
+      this.normalizarCelularComparable(payload.celularNuevo) !== this.normalizarCelularComparable(datosActuales.celular);
+
+    const formatearSexo = (s: string | null | undefined) => {
+      const v = String(s || '').trim().toUpperCase();
+      if (v === 'M') return 'Masculino';
+      if (v === 'F') return 'Femenino';
+      return v || 'Sin registro';
+    };
+
+    const cambiosRealizados: Array<{ campo: string; anterior: string; nuevo: string }> = [];
+    const registrarCambio = (campo: string, anterior: string | null | undefined, nuevo: string | null | undefined) => {
+      const a = String(anterior || '').trim();
+      const n = String(nuevo || '').trim();
+      if (a.toLowerCase() !== n.toLowerCase()) {
+        cambiosRealizados.push({
+          campo,
+          anterior: a || 'Sin registro',
+          nuevo: n || 'Sin registro',
+        });
+      }
+    };
+
+    if (cambioEmail) {
+      cambiosRealizados.push({
+        campo: 'Correo electrónico',
+        anterior: correoAnterior,
+        nuevo: payload.emailNuevo,
+      });
+    } else if (!correoAnterior && payload.emailNuevo) {
+      cambiosRealizados.push({
+        campo: 'Correo electrónico',
+        anterior: 'Sin registro',
+        nuevo: payload.emailNuevo,
+      });
+    }
+    if (cambioCelular) {
+      cambiosRealizados.push({
+        campo: 'Teléfono celular',
+        anterior: String(datosActuales.celular || '').trim() || 'Sin registro',
+        nuevo: String(payload.celularNuevo || '').trim() || 'Sin registro',
+      });
+    }
+    registrarCambio('Dirección domiciliaria', datosActuales.direccion, payload.direccionNuevo);
+    registrarCambio('Referencia domiciliaria', datosActuales.referencia, payload.referenciaNuevo);
+    registrarCambio('Departamento', datosActuales.departamento, payload.departamentoNuevo);
+    registrarCambio('Provincia', datosActuales.provincia, payload.provinciaNuevo);
+    registrarCambio('Distrito', datosActuales.distrito, payload.distritoNuevo);
+    registrarCambio(
+      'Fecha de nacimiento',
+      String(datosActuales.fechaNacimiento || '').slice(0, 10),
+      String(payload.fechaNacimientoNuevo || '').slice(0, 10),
+    );
+    if (String(datosActuales.sexo || '').trim().toUpperCase() !== String(payload.sexoNuevo || '').trim().toUpperCase()) {
+      cambiosRealizados.push({
+        campo: 'Sexo',
+        anterior: formatearSexo(datosActuales.sexo),
+        nuevo: formatearSexo(payload.sexoNuevo),
+      });
+    }
+    registrarCambio('Estado civil', datosActuales.estadoCivil, payload.estadoCivilNuevo);
+
+    const anioRegistro = new Date(registro.createdAt || Date.now()).getFullYear();
+    const codigoVerif = generarCodigoVerificacionOfuscado(
+      datosActuales.nombreCompleto || registro.nombres,
+      datosActuales.dni || registro.dni,
+      anioRegistro,
+    );
+
     let emailEnviado = false;
     try {
       emailEnviado = await this.emailService.enviarConstanciaActualizacion({
@@ -1988,6 +2413,8 @@ export class ActualizacionDatosService {
         fechaIngreso: datosActuales.fechaIngreso,
         fechaUltimoPago: datosActuales.fechaUltimoPago,
         email: payload.emailNuevo,
+        correoAnterior: cambioEmail ? correoAnterior : undefined,
+        cambiosRealizados,
         celular: payload.celularNuevo,
         fechaNacimiento: payload.fechaNacimientoNuevo,
         sexo: payload.sexoNuevo,
@@ -1999,6 +2426,7 @@ export class ActualizacionDatosService {
         referencia: payload.referenciaNuevo,
         fechaRegistro: registro.createdAt,
         idOperacion: registro.id,
+        codigoVerificacion: codigoVerif.conGuiones,
       });
     } catch (emailErr: any) {
       this.logger.warn(`No se pudo enviar constancia a ${payload.emailNuevo}: ${emailErr.message}`);
@@ -2006,11 +2434,6 @@ export class ActualizacionDatosService {
 
     // 7. Alerta de seguridad al correo ANTERIOR si cambió el correo o el celular
     let alertaCorreoAnteriorEnviada = false;
-    const correoAnterior = String(datosActuales.email || '').trim().toLowerCase();
-    const cambioEmail = correoAnterior && correoAnterior !== payload.emailNuevo;
-    const cambioCelular =
-      this.normalizarCelularComparable(payload.celularNuevo) !== this.normalizarCelularComparable(datosActuales.celular);
-
     if (correoAnterior && (cambioEmail || cambioCelular)) {
       try {
         alertaCorreoAnteriorEnviada = await this.emailService.enviarAlertaCorreoAnterior({
@@ -2040,25 +2463,60 @@ export class ActualizacionDatosService {
       })
       .catch(() => {});
 
-    const proximaFechaDisponible = new Date(Date.now() + COOLDOWN_ACTUALIZACION_MS);
+    // 9. Determinar restricción posterior (2h tras 1ª edición; 24h si alcanza 2 o más ediciones en 24h)
+    const hace24h = new Date(Date.now() - COOLDOWN_ACTUALIZACION_MS);
+    const orCondsRecientes: any[] = [{ cip: datosActuales.cip }];
+    if (datosActuales.dni) orCondsRecientes.push({ dni: datosActuales.dni });
+    if (datosActuales.colegiadoId) orCondsRecientes.push({ colegiadoId: datosActuales.colegiadoId });
+
+    let edicionesEn24h = 1;
+    try {
+      const recientes = await this.prisma.colegiadoActualizacion.findMany({
+        where: {
+          OR: orCondsRecientes,
+          createdAt: { gte: hace24h },
+          estadoRevision: { in: ['NO_REQUIERE', 'APROBADA'] },
+          estado: { notIn: ['ERROR_SINCRONIZACION', 'RECHAZADO'] },
+        },
+        select: { id: true },
+        take: MAX_EDICIONES_VENTANA_24H + 1,
+      });
+      edicionesEn24h = Math.max(1, Array.isArray(recientes) ? recientes.length : 1);
+    } catch {
+      edicionesEn24h = 1;
+    }
+
+    const superaLimiteEdiciones = edicionesEn24h >= MAX_EDICIONES_VENTANA_24H;
+    const cooldownHorasAplicado = superaLimiteEdiciones ? COOLDOWN_ACTUALIZACION_HORAS : COOLDOWN_EDICION_HORAS;
+    const cooldownMsAplicado = superaLimiteEdiciones ? COOLDOWN_ACTUALIZACION_MS : COOLDOWN_EDICION_MS;
+    const proximaFechaDisponible = new Date(Date.now() + cooldownMsAplicado);
     const proximaFechaStr = this.formatearFechaLima(proximaFechaDisponible);
+
+    const textoRestriccion = superaLimiteEdiciones
+      ? `Al haber realizado ${edicionesEn24h} ediciones recientes, no podrá volver a editar sus datos durante las próximas 24 horas (disponible a partir del ${proximaFechaStr}).`
+      : `Por seguridad, podrá volver a editar sus datos dentro de ${COOLDOWN_EDICION_HORAS} horas (a partir del ${proximaFechaStr}).`;
 
     return {
       success: true,
       requiereOtp: false,
       requiereRevision: false,
       message: emailEnviado
-        ? `Datos actualizados correctamente. Se ha enviado una constancia a su correo electrónico ${payload.emailNuevo}. Por motivos de seguridad, no podrá volver a actualizar sus datos dentro de las próximas 24 horas.`
-        : 'Datos actualizados correctamente en el sistema. Por motivos de seguridad, no podrá volver a actualizar sus datos dentro de las próximas 24 horas.',
+        ? `Datos actualizados correctamente. Se ha enviado una notificación a su correo electrónico. ${textoRestriccion}`
+        : `Datos actualizados correctamente en el sistema. ${textoRestriccion}`,
       emailEnviado,
       alertaCorreoAnteriorEnviada,
-      cooldownHoras: COOLDOWN_ACTUALIZACION_HORAS,
+      cooldownHoras: cooldownHorasAplicado,
+      edicionesEn24h,
       proximaActualizacionDisponible: proximaFechaDisponible.toISOString(),
       proximaFechaStr,
-      avisoSeguridad: `Por motivos de seguridad y resguardo de identidad institucional, no podrá volver a actualizar sus datos dentro de las próximas 24 horas (disponible nuevamente a partir de: ${proximaFechaStr}).`,
+      avisoSeguridad: textoRestriccion,
       canalArcoEmail: politica.canalArcoEmail,
+      codigoVerificacion: codigoVerif.conGuiones,
+      codigoVerificacionSinGuiones: codigoVerif.sinGuiones,
       data: {
         id: registro.id,
+        codigoVerificacion: codigoVerif.conGuiones,
+        codigoVerificacionSinGuiones: codigoVerif.sinGuiones,
         cip: registro.cip,
         dni: registro.dni,
         nombres: registro.nombres,

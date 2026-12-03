@@ -9,6 +9,8 @@ import { escapeHtml } from './actualizacion-datos-email.service';
 import {
   generarCaptchaSvg,
   generarPreguntasSeguridadServidor,
+  generarCodigoVerificacionOfuscado,
+  validarCodigoVerificacionOfuscado,
   hashSeguro,
 } from './actualizacion-datos-seguridad.helper';
 import { PORTAL_COLEGIADOS_SYSTEM_USER_ID } from '../audit/audit.service';
@@ -163,47 +165,56 @@ describe('ActualizacionDatosService (CIP+DNI+CAPTCHA -> Correo OTP 5 min -> Preg
     });
   });
 
-  describe('generarPreguntasSeguridadServidor (Solo Datos Privados Intensos)', () => {
-    it('debe incluir Dirección, Última Referencia y Últimos 4 dígitos del teléfono, y NUNCA preguntar año de incorporación ni habilitación', () => {
+  describe('generarPreguntasSeguridadServidor (Banco Amplio en 2 Rondas Sin Repetición)', () => {
+    it('debe generar 4 preguntas únicas en 2 rondas consecutivas (2 por ronda), aleatorias y NUNCA preguntar año de incorporación ni habilitación', () => {
       const { completas, publicas } = generarPreguntasSeguridadServidor({
         direccion: 'AV. PARDO 450 CUSCO',
         referencia: 'FRENTE AL PARQUE ESPAÑA',
         celular: '984111222',
         fechaUltimoPago: '2026-08-14',
+        fechaHabilitado: '2026-12-31',
         fechaNacimiento: '1988-05-15',
         esVitalicio: false,
+        email: 'juan.perez@cipcusco.org.pe',
+        departamento: 'CUSCO',
+        provincia: 'CUSCO',
         distrito: 'WANCHAQ',
         estadoCivil: 'Soltero(a)',
       });
-      expect(completas).toHaveLength(3);
-      expect(publicas).toHaveLength(3);
+      expect(completas).toHaveLength(4);
+      expect(publicas).toHaveLength(4);
+      expect(publicas.filter((p) => p.ronda === 1)).toHaveLength(2);
+      expect(publicas.filter((p) => p.ronda === 2)).toHaveLength(2);
+      // Sin preguntas repetidas dentro de la misma sesión
+      const clavesUnicas = new Set(completas.map((p) => p.clave));
+      expect(clavesUnicas.size).toBe(4);
       const enunciados = publicas.map((p) => p.enunciado.toLowerCase());
-      expect(enunciados.some((e) => e.includes('dirección'))).toBe(true);
-      expect(enunciados.some((e) => e.includes('referencia'))).toBe(true);
-      expect(enunciados.some((e) => e.includes('4 dígitos'))).toBe(true);
       // Nunca preguntas públicas del buscador CIP
       expect(enunciados.some((e) => e.includes('incorporó') || e.includes('colegió'))).toBe(false);
       expect(enunciados.some((e) => e.includes('habilitad') || e.includes('condición colegial'))).toBe(false);
       expect(enunciados.some((e) => e.includes('capítulo'))).toBe(false);
       for (const p of publicas) {
         expect((p as any).respuestaCorrecta).toBeUndefined();
+        expect(p.opciones.length).toBeGreaterThanOrEqual(4);
       }
-      const pregTel = completas.find((p) => p.enunciado.toLowerCase().includes('4 dígitos'));
-      expect(pregTel?.respuestaCorrecta).toBe('•••• 1222');
     });
 
-    it('debe completar 3 preguntas privadas válidas si falta referencia o es Vitalicio', () => {
-      const { publicas } = generarPreguntasSeguridadServidor({
+    it('debe completar 4 preguntas privadas válidas en 2 rondas si falta referencia o es Vitalicio', () => {
+      const { completas, publicas } = generarPreguntasSeguridadServidor({
         direccion: 'AV. PARDO 450 CUSCO',
         referencia: '',
         celular: '984111222',
         fechaUltimoPago: null,
         fechaNacimiento: '1960-05-15',
         esVitalicio: true,
+        email: 'vitalicio@gmail.com',
+        departamento: 'CUSCO',
+        provincia: 'CUSCO',
         distrito: 'WANCHAQ',
         estadoCivil: 'Casado(a)',
       });
-      expect(publicas).toHaveLength(3);
+      expect(publicas).toHaveLength(4);
+      expect(new Set(completas.map((p) => p.clave)).size).toBe(4);
       expect(publicas.some((p) => p.enunciado.toLowerCase().includes('último pago'))).toBe(false);
       expect(publicas.some((p) => p.enunciado.toLowerCase().includes('incorporó'))).toBe(false);
       expect(publicas.some((p) => p.enunciado.toLowerCase().includes('habilitad'))).toBe(false);
@@ -356,7 +367,11 @@ describe('ActualizacionDatosService (CIP+DNI+CAPTCHA -> Correo OTP 5 min -> Preg
       const res = await service.validarCodigoCorreo({ sessionToken: token, codigoOtp: '654321' }, '127.0.0.1', 'jest');
       expect(res.validado).toBe(true);
       expect(res.preguntaActual).toBe(1);
-      expect(res.totalPreguntas).toBe(3);
+      expect(res.totalPreguntas).toBe(4);
+      expect(res.rondaActual).toBe(1);
+      expect(res.totalRondas).toBe(2);
+      expect(res.preguntaEnRonda).toBe(1);
+      expect(res.totalEnRonda).toBe(2);
       expect(res.pregunta).toBeDefined();
       expect((res.pregunta as any).respuestaCorrecta).toBeUndefined();
       expect((res as any).colegiado).toBeUndefined();
@@ -482,8 +497,259 @@ describe('ActualizacionDatosService (CIP+DNI+CAPTCHA -> Correo OTP 5 min -> Preg
       );
 
       expect(res.success).toBe(true);
+      expect((res as any).cooldownHoras).toBe(2);
       expect(prismaMock.colegiadoActualizacion.create).toHaveBeenCalledTimes(1);
       expect(legacyServiceMock.actualizarDatosColegiado).toHaveBeenCalledTimes(1);
+      expect(emailServiceMock.enviarConstanciaActualizacion).toHaveBeenCalledWith(
+        expect.objectContaining({
+          cambiosRealizados: expect.arrayContaining([
+            expect.objectContaining({
+              campo: 'Dirección domiciliaria',
+              anterior: 'AV. PARDO 450 CUSCO',
+              nuevo: 'AV. CULTURA 999',
+            }),
+          ]),
+        }),
+      );
+    });
+
+    it('debe aplicar bloqueo de 2 horas tras 1 edición y bloqueo de 24 horas tras 2 o más ediciones recientes', () => {
+      const hace30Min = { createdAt: new Date(Date.now() - 30 * 60 * 1000) };
+      const bloqueo2h = service.verificarCooldownActualizacion(hace30Min, 1);
+      expect(bloqueo2h?.bloqueado).toBe(true);
+      expect(bloqueo2h?.tipo).toBe('COOLDOWN_2H');
+      expect(bloqueo2h?.cooldownHoras).toBe(2);
+
+      const hace3Horas = { createdAt: new Date(Date.now() - 3 * 60 * 60 * 1000) };
+      const permitidoTras2h = service.verificarCooldownActualizacion(hace3Horas, 1);
+      expect(permitidoTras2h).toBeNull();
+
+      const bloqueo24h = service.verificarCooldownActualizacion(hace3Horas, 2);
+      expect(bloqueo24h?.bloqueado).toBe(true);
+      expect(bloqueo24h?.tipo).toBe('BLOQUEO_24H_EDICIONES');
+      expect(bloqueo24h?.cooldownHoras).toBe(24);
+    });
+
+    it('al cambiar correo y confirmar OTP debe notificar al nuevo correo con el correo anterior, el correo actual visible y el código de verificación ofuscado', async () => {
+      const tokenOtp = 'tok-otp-cambio';
+      const payloadPendiente = {
+        emailNuevo: 'nuevo.correo@gmail.com',
+        celularNuevo: '+51 984111222',
+        fechaNacimientoNuevo: '1988-05-15',
+        sexoNuevo: 'M',
+        direccionNuevo: 'AV. SOL 123',
+        referenciaNuevo: 'FRENTE AL PARQUE ESPAÑA',
+        departamentoNuevo: 'CUSCO',
+        provinciaNuevo: 'CUSCO',
+        distritoNuevo: 'WANCHAQ',
+        estadoCivilNuevo: 'Soltero(a)',
+        consienteComunicacionesOpcionales: false,
+        sinAccesoCorreoAnterior: false,
+      };
+      prismaMock.actualizacionSesion.findUnique.mockResolvedValue({
+        id: 30,
+        tokenHash: hashSeguro(tokenOtp, TEST_SECRET),
+        colegiadoId: '101',
+        cip: '123456',
+        estado: 'OTP_PENDIENTE',
+        otpHash: hashSeguro('30:777888', TEST_SECRET),
+        otpDestino: 'nuevo.correo@gmail.com',
+        otpIntentos: 0,
+        otpExpiraEn: new Date(Date.now() + 200_000),
+        expiresAt: new Date(Date.now() + 200_000),
+        payloadPendienteJson: JSON.stringify(payloadPendiente),
+      });
+
+      const res: any = await service.confirmarOtp(
+        { sessionToken: tokenOtp, codigoOtp: '777888' },
+        '127.0.0.1',
+        'jest',
+      );
+
+      const anioActual = new Date().getFullYear();
+      const codigoEsperado = generarCodigoVerificacionOfuscado('JUAN PEREZ LOPEZ', '45678912', anioActual);
+
+      expect(res.success).toBe(true);
+      expect(res.codigoVerificacion).toBe(codigoEsperado.conGuiones);
+      expect(emailServiceMock.enviarConstanciaActualizacion).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: 'nuevo.correo@gmail.com',
+          correoAnterior: 'juan.perez@cipcusco.org.pe',
+          codigoVerificacion: codigoEsperado.conGuiones,
+          cambiosRealizados: expect.arrayContaining([
+            expect.objectContaining({
+              campo: 'Correo electrónico',
+              anterior: 'juan.perez@cipcusco.org.pe',
+              nuevo: 'nuevo.correo@gmail.com',
+            }),
+            expect.objectContaining({
+              campo: 'Dirección domiciliaria',
+              anterior: 'AV. PARDO 450 CUSCO',
+              nuevo: 'AV. SOL 123',
+            }),
+          ]),
+        }),
+      );
+    });
+
+    it('generarCodigoVerificacionOfuscado y validarCodigoVerificacionOfuscado cumplen la regla exacta y casos límite', () => {
+      const base = generarCodigoVerificacionOfuscado('Juan Pérez Gómez', '12345678', 2024);
+      expect(base.conGuiones).toBe('JPG-4321-8765-4');
+      expect(base.sinGuiones).toBe('JPG432187654');
+      expect(validarCodigoVerificacionOfuscado('JPG-4321-8765-4', 'Juan Pérez Gómez', '12345678', 2024)).toBe(true);
+      expect(validarCodigoVerificacionOfuscado('jpg432187654', 'Juan Pérez Gómez', '12345678', 2024)).toBe(true);
+      expect(validarCodigoVerificacionOfuscado('JPG-4321-8765-5', 'Juan Pérez Gómez', '12345678', 2024)).toBe(false);
+
+      // Nombre compuesto con conectores + DNI < 8 dígitos
+      const comp = generarCodigoVerificacionOfuscado('María del Carmen Quispe de la Cruz', '456789', 2026);
+      expect(comp.conGuiones).toBe('MCQC-5400-9876-6');
+
+      // DNI con letra / alfanumérico
+      const alfa = generarCodigoVerificacionOfuscado('Carlos Mendoza Rojas', 'X1234567L', 2026);
+      expect(alfa.conGuiones).toBe('CMR-321X-L7654-6');
+    });
+
+    it('debe aplicar política progresiva: 1º y 2º fallo cambian de pregunta con "Respuesta equivocada", 3º reinicia al inicio sin bloqueo y luego escala 5m -> 10m -> 30m -> 24h', async () => {
+      const token = 'tok-prog';
+      const estadoInicial = {
+        preguntas: [
+          { id: 1, clave: 'direccion', ronda: 1, preguntaEnRonda: 1, totalEnRonda: 2, enunciado: 'Pregunta 1?', opciones: ['OK1', 'MAL1'], respuestaCorrecta: 'OK1' },
+          { id: 2, clave: 'telefono', ronda: 1, preguntaEnRonda: 2, totalEnRonda: 2, enunciado: 'Pregunta 2?', opciones: ['OK2', 'MAL2'], respuestaCorrecta: 'OK2' },
+        ],
+        reserva: [
+          { id: 5, clave: 'distrito', ronda: 1, preguntaEnRonda: 1, totalEnRonda: 2, enunciado: 'Pregunta Reserva A?', opciones: ['OKA', 'MALA'], respuestaCorrecta: 'OKA' },
+          { id: 6, clave: 'estado_civil', ronda: 1, preguntaEnRonda: 1, totalEnRonda: 2, enunciado: 'Pregunta Reserva B?', opciones: ['OKB', 'MALB'], respuestaCorrecta: 'OKB' },
+        ],
+        fallosConsecutivos: 0,
+      };
+
+      // 1º fallo consecutivo: NO bloquea, avisa "Respuesta equivocada" y salta a Pregunta Reserva A
+      prismaMock.colegiadoSeguridadBloqueo.findFirst.mockResolvedValueOnce(null);
+      prismaMock.actualizacionSesion.findUnique.mockResolvedValueOnce({
+        id: 11,
+        tokenHash: hashSeguro(token, TEST_SECRET),
+        colegiadoId: '101',
+        cip: '123456',
+        identificadorHash: 'hash-email',
+        estado: 'PREGUNTAS_EN_CURSO',
+        preguntasJson: JSON.stringify(estadoInicial),
+        preguntaActualIdx: 0,
+        intentosPreguntas: 0,
+        expiresAt: new Date(Date.now() + 200_000),
+      });
+
+      const rFallo1: any = await service.responderPregunta({ sessionToken: token, respuesta: 'MAL1' }, '127.0.0.1', 'jest');
+      expect(rFallo1.completado).toBe(false);
+      // Continuación silenciosa (anti-oráculo): NO revela que falló ni devuelve mensaje de error
+      expect(rFallo1.respuestaIncorrecta).toBeUndefined();
+      expect(rFallo1.mensajeError).toBeUndefined();
+      expect(rFallo1.pregunta.enunciado).toBe('Pregunta Reserva A?');
+
+      // Capturar JSON actualizado tras 1º fallo para el 2º fallo
+      const jsonTrasFallo1 = prismaMock.actualizacionSesion.update.mock.calls.at(-1)[0].data.preguntasJson;
+
+      // 2º fallo consecutivo: NO bloquea, continúa silenciosamente a Pregunta Reserva B
+      prismaMock.colegiadoSeguridadBloqueo.findFirst.mockResolvedValueOnce(null);
+      prismaMock.actualizacionSesion.findUnique.mockResolvedValueOnce({
+        id: 11,
+        tokenHash: hashSeguro(token, TEST_SECRET),
+        colegiadoId: '101',
+        cip: '123456',
+        identificadorHash: 'hash-email',
+        estado: 'PREGUNTAS_EN_CURSO',
+        preguntasJson: jsonTrasFallo1,
+        preguntaActualIdx: 0,
+        intentosPreguntas: 1,
+        expiresAt: new Date(Date.now() + 200_000),
+      });
+
+      const rFallo2: any = await service.responderPregunta({ sessionToken: token, respuesta: 'MALA' }, '127.0.0.1', 'jest');
+      expect(rFallo2.completado).toBe(false);
+      expect(rFallo2.respuestaIncorrecta).toBeUndefined();
+      expect(rFallo2.mensajeError).toBeUndefined();
+      expect(rFallo2.pregunta.enunciado).toBe('Pregunta Reserva B?');
+
+      const jsonTrasFallo2 = prismaMock.actualizacionSesion.update.mock.calls.at(-1)[0].data.preguntasJson;
+
+      // 3º fallo consecutivo: Reinicio suave al inicio (0 min de espera, nivelBloqueo = 1)
+      prismaMock.colegiadoSeguridadBloqueo.findFirst.mockResolvedValueOnce(null);
+      prismaMock.actualizacionSesion.findUnique.mockResolvedValueOnce({
+        id: 11,
+        tokenHash: hashSeguro(token, TEST_SECRET),
+        colegiadoId: '101',
+        cip: '123456',
+        identificadorHash: 'hash-email',
+        estado: 'PREGUNTAS_EN_CURSO',
+        preguntasJson: jsonTrasFallo2,
+        preguntaActualIdx: 0,
+        intentosPreguntas: 2,
+        expiresAt: new Date(Date.now() + 200_000),
+      });
+
+      let errReinicioSuave: any = null;
+      try {
+        await service.responderPregunta({ sessionToken: token, respuesta: 'MALB' }, '127.0.0.1', 'jest');
+      } catch (e) {
+        errReinicioSuave = e;
+      }
+      expect(errReinicioSuave).toBeInstanceOf(ForbiddenException);
+      expect(errReinicioSuave.getResponse()).toEqual(
+        expect.objectContaining({
+          codigoError: 'ACCESO_DENEGADO_REINICIAR',
+          reinicioSuave: true,
+          nivelBloqueo: 1,
+          minutosEspera: 0,
+        }),
+      );
+
+      // Escalado progresivo tras el reinicio suave: 5m -> 10m -> 30m -> 24h (1440m)
+      const nivelesEsperados = [
+        { nivelPrevio: 1, minutosEsperados: 5 },
+        { nivelPrevio: 2, minutosEsperados: 10 },
+        { nivelPrevio: 3, minutosEsperados: 30 },
+        { nivelPrevio: 4, minutosEsperados: 1440 },
+      ];
+
+      for (const caso of nivelesEsperados) {
+        prismaMock.colegiadoSeguridadBloqueo.findFirst.mockResolvedValueOnce({
+          id: 'bloq-prog-1',
+          cip: '123456',
+          identificadorHash: 'hash-email',
+          intentosFallidos: caso.nivelPrevio,
+          bloqueadoHasta: new Date(Date.now() - 1000),
+          motivo: 'EXCESO_INTENTOS_PREGUNTAS',
+          activo: true,
+          updatedAt: new Date(),
+        });
+        prismaMock.actualizacionSesion.findUnique.mockResolvedValueOnce({
+          id: 12,
+          tokenHash: hashSeguro(token, TEST_SECRET),
+          colegiadoId: '101',
+          cip: '123456',
+          identificadorHash: 'hash-email',
+          estado: 'PREGUNTAS_EN_CURSO',
+          preguntasJson: JSON.stringify(estadoInicial),
+          preguntaActualIdx: 0,
+          intentosPreguntas: 0,
+          expiresAt: new Date(Date.now() + 200_000),
+        });
+
+        let errEsc: any = null;
+        try {
+          await service.responderPregunta({ sessionToken: token, respuesta: 'MAL1' }, '127.0.0.1', 'jest');
+        } catch (e) {
+          errEsc = e;
+        }
+        expect(errEsc).toBeInstanceOf(ForbiddenException);
+        expect(errEsc.getResponse()).toEqual(
+          expect.objectContaining({
+            codigoError: 'ACCESO_DENEGADO_REINICIAR',
+            reinicioSuave: false,
+            nivelBloqueo: caso.nivelPrevio,
+            minutosEspera: caso.minutosEsperados,
+          }),
+        );
+      }
     });
 
     it('rechazarRevision exige observación y escapeHtml neutraliza scripts', async () => {

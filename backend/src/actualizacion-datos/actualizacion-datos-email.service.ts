@@ -16,6 +16,12 @@ export function escapeHtml(value: string | null | undefined): string {
     .replace(/'/g, '&#39;');
 }
 
+export interface CambioCampoEmail {
+  campo: string;
+  anterior: string;
+  nuevo: string;
+}
+
 export interface DatosActualizadosEmailParams {
   cip: string;
   dni: string;
@@ -23,6 +29,8 @@ export interface DatosActualizadosEmailParams {
   fechaIngreso?: string | null;
   fechaUltimoPago?: string | null;
   email: string;
+  correoAnterior?: string | null;
+  cambiosRealizados?: CambioCampoEmail[];
   celular: string;
   fechaNacimiento?: string | null;
   sexo?: string | null;
@@ -34,6 +42,7 @@ export interface DatosActualizadosEmailParams {
   referencia?: string | null;
   fechaRegistro: Date | string;
   idOperacion: string;
+  codigoVerificacion?: string | null;
 }
 
 export interface ActualizacionEmailConfig {
@@ -83,7 +92,7 @@ export const CONFIG_EMAIL_DEFAULT: ActualizacionEmailConfig = {
   mensajeBienvenida:
     'Le confirmamos que sus datos de contacto, residencia y filiación han sido actualizados satisfactoriamente en el padrón del Colegio de Ingenieros del Perú. A continuación, se detalla el resumen de la información registrada:',
   avisoSeguridad:
-    'Aviso de Seguridad: Si usted no reconoció esta operación o detecta alguna inconsistencia, por favor comuníquese de inmediato con las oficinas del Colegio de Ingenieros del Perú. Por motivos de seguridad y resguardo de su identidad institucional, no se podrá realizar una nueva actualización de datos dentro de las próximas 24 horas.',
+    'Aviso de Seguridad: Si usted no reconoció esta operación o detecta alguna inconsistencia, comuníquese de inmediato a sistemas@cipcusco.org.pe / asistsistemas@cipcusco.org.pe o al WhatsApp +51 989 142 651. Por seguridad, deberá esperar 2 horas antes de realizar otra edición (o 24 horas si supera 2 ediciones recientes).',
   piePagina:
     'Colegio de Ingenieros del Perú — Consejo Departamental Cusco\nSistema de Gestión y Actualización de Datos de Colegiados\nEste mensaje ha sido generado automáticamente, por favor no responda a esta dirección de correo.',
   logoTipo: 'default',
@@ -557,6 +566,60 @@ export class ActualizacionDatosEmailService {
       };
     }
 
+    const cambioCorreoDetectado = Boolean(
+      datos.correoAnterior &&
+        String(datos.correoAnterior).trim().toLowerCase() !== String(datos.email || '').trim().toLowerCase(),
+    );
+    const safeCorreoAnterior = escapeHtml(datos.correoAnterior || '');
+    const safeEmailDisplay = safeEmail;
+    const safeCodigoVerificacion = escapeHtml(datos.codigoVerificacion || '');
+
+    const bloqueCodigoVerificacionHtml = safeCodigoVerificacion
+      ? `
+              <div style="background-color: #F8FAFC; border: 1px solid #CBD5E1; border-left: 4px solid ${escapeHtml(config.colorPrimario)}; padding: 14px 16px; margin-bottom: 20px;">
+                <p style="margin: 0 0 4px 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; color: #475569;">Código de Verificación de Registro</p>
+                <p style="margin: 0; font-size: 18px; font-weight: 800; font-family: 'Courier New', Courier, monospace; letter-spacing: 1.5px; color: ${escapeHtml(config.colorPrimario)};">${safeCodigoVerificacion}</p>
+                <p style="margin: 6px 0 0 0; font-size: 11px; color: #64748B;">Conserve este código oficial como referencia de su actualización registrada.</p>
+              </div>`
+      : '';
+
+    const bloqueCambioCorreoHtml = cambioCorreoDetectado
+      ? `
+              <div style="background-color: #FEF2F2; border: 1px solid #FECACA; border-left: 4px solid ${escapeHtml(config.colorPrimario)}; padding: 14px 16px; margin-bottom: 20px; font-size: 13px; color: #1E293B; line-height: 1.5;">
+                <p style="margin: 0 0 6px 0; font-weight: 700; color: ${escapeHtml(config.colorPrimario)};">Cambio de correo electrónico registrado</p>
+                <p style="margin: 0; word-break: break-word; overflow-wrap: anywhere;"><strong>Correo anterior:</strong> ${safeCorreoAnterior}</p>
+                <p style="margin: 4px 0 0 0; word-break: break-word; overflow-wrap: anywhere;"><strong>Correo actual:</strong> <span style="color: #15803D; font-weight: 700;">${safeEmail}</span></p>
+              </div>`
+      : '';
+
+    const cambiosValidos: CambioCampoEmail[] = Array.isArray(datos.cambiosRealizados) ? datos.cambiosRealizados : [];
+    const tituloColAnterior = cambioCorreoDetectado ? 'Correo anterior' : 'Valor anterior';
+    const tituloColActual = cambioCorreoDetectado ? 'Correo actual' : 'Valor actual';
+    const bloqueCambiosHtml =
+      cambiosValidos.length > 0
+        ? `
+              <div style="margin-bottom: 24px;">
+                <p style="font-size: 13px; font-weight: 700; color: #1E293B; margin: 0 0 8px 0;">Detalle de los datos modificados</p>
+                <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="border-collapse: collapse; table-layout: fixed; width: 100%; font-size: 12px; border: 1px solid #E2E8F0;">
+                  <tr style="background-color: #F8FAFC; border-bottom: 1px solid #CBD5E1;">
+                    <th align="left" width="28%" style="padding: 8px 10px; color: #334155;">Dato</th>
+                    <th align="left" width="36%" style="padding: 8px 10px; color: #64748B;">${tituloColAnterior}</th>
+                    <th align="left" width="36%" style="padding: 8px 10px; color: #15803D;">${tituloColActual}</th>
+                  </tr>
+                  ${cambiosValidos
+                    .map(
+                      (c: CambioCampoEmail) => `
+                  <tr style="border-bottom: 1px solid #F1F5F9;">
+                    <td style="padding: 8px 10px; font-weight: 600; color: #1E293B; vertical-align: top; word-break: break-word;">${escapeHtml(c.campo)}</td>
+                    <td style="padding: 8px 10px; color: #64748B; vertical-align: top; word-break: break-word; overflow-wrap: anywhere;">${escapeHtml(c.anterior || 'Sin registro')}</td>
+                    <td style="padding: 8px 10px; font-weight: 600; color: #15803D; vertical-align: top; word-break: break-word; overflow-wrap: anywhere;">${escapeHtml(c.nuevo || 'Sin registro')}</td>
+                  </tr>`,
+                    )
+                    .join('')}
+                </table>
+              </div>`
+        : '';
+
     // Modo 2: Plantilla Estructurada Corporativa (con variables escapadas contra inyección HTML)
     const defaultTemplate = `
 <!DOCTYPE html>
@@ -607,9 +670,13 @@ export class ActualizacionDatosEmailService {
               <p style="font-size: 15px; margin: 0 0 16px 0; line-height: 1.5; color: ${escapeHtml(config.colorTexto)};">
                 Estimado(a) Ing. <strong>${safeNombres}</strong>,
               </p>
-              <p style="font-size: 13px; margin: 0 0 24px 0; line-height: 1.6; color: #64748B;">
+              <p style="font-size: 13px; margin: 0 0 20px 0; line-height: 1.6; color: #64748B;">
                 ${safeMensajeBienvenida}
               </p>
+
+              ${bloqueCodigoVerificacionHtml}
+              ${bloqueCambioCorreoHtml}
+              ${bloqueCambiosHtml}
 
               <!-- Tabla de Datos -->
               <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="border-collapse: collapse; margin-bottom: 24px; font-size: 13px;">
@@ -645,7 +712,7 @@ export class ActualizacionDatosEmailService {
                 }
                 <tr style="border-bottom: 1px solid #F1F5F9;">
                   <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Correo Electrónico</td>
-                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorPrimario)}; font-weight: 600;">${safeEmail}</td>
+                  <td style="padding: 10px 12px; color: ${escapeHtml(config.colorPrimario)}; font-weight: 600;">${safeEmailDisplay}</td>
                 </tr>
                 <tr style="border-bottom: 1px solid #F1F5F9;">
                   <td style="padding: 10px 12px; color: #64748B; font-weight: 600; background-color: ${escapeHtml(config.colorFondo)};">Número Celular</td>

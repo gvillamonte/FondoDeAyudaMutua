@@ -25,6 +25,7 @@ import {
   FiltroActualizacionesDto,
   ResolverRevisionDto,
   DesbloquearCipDto,
+  EditarColegiadoAdminDto,
   GuardarPoliticaPrivacidadDto,
 } from './dto/actualizacion-datos.dto';
 import {
@@ -377,19 +378,38 @@ export class ActualizacionDatosService {
     if (colegiadoId) orConds.push({ colegiadoId });
 
     const hace24h = new Date(Date.now() - COOLDOWN_ACTUALIZACION_MS);
+    let fechaCorte = hace24h;
+
+    try {
+      const overrideCooldown = await this.prisma.colegiadoSeguridadBloqueo?.findFirst({
+        where: {
+          cip,
+          motivo: 'DESBLOQUEO_COOLDOWN_ADMIN',
+          desbloqueadoAt: { gte: hace24h },
+        },
+        orderBy: { desbloqueadoAt: 'desc' },
+      });
+      if (overrideCooldown?.desbloqueadoAt && new Date(overrideCooldown.desbloqueadoAt).getTime() > fechaCorte.getTime()) {
+        fechaCorte = new Date(overrideCooldown.desbloqueadoAt);
+      }
+    } catch {}
+
     const recientes24h = await this.prisma.colegiadoActualizacion.findMany({
       where: {
         OR: orConds,
-        createdAt: { gte: hace24h },
+        createdAt: { gte: fechaCorte },
         estadoRevision: { in: ['NO_REQUIERE', 'APROBADA'] },
         estado: { notIn: ['ERROR_SINCRONIZACION', 'RECHAZADO'] },
       },
       orderBy: { createdAt: 'desc' },
-      take: MAX_EDICIONES_VENTANA_24H + 1,
+      take: MAX_EDICIONES_VENTANA_24H + 5,
     });
 
-    if (!recientes24h || recientes24h.length === 0) return null;
-    return this.verificarCooldownActualizacion(recientes24h[0], recientes24h.length);
+    const recientesColegiado = (recientes24h || []).filter(
+      (r: any) => r.motivoRevision !== 'EDICION_ADMINISTRATIVA',
+    );
+    if (recientesColegiado.length === 0) return null;
+    return this.verificarCooldownActualizacion(recientesColegiado[0], recientesColegiado.length);
   }
 
   /**
@@ -2577,9 +2597,145 @@ export class ActualizacionDatosService {
   }
 
   /**
+   * Calcula un mapa de estado de bloqueo real (seguridad + cooldown de edición 2h/24h)
+   * para un conjunto de números CIP.
+   */
+  private async obtenerMapaEstadoBloqueosPorCips(cips: string[]) {
+    const mapa = new Map<
+      string,
+      {
+        bloqueado: boolean;
+        estadoBloqueo: 'BLOQUEADO' | 'DESBLOQUEADO';
+        bloqueoInfo: {
+          tipo: 'SEGURIDAD' | 'COOLDOWN_EDICION' | 'AMBOS';
+          descripcion: string;
+          bloqueadoHasta: string | null;
+          nivelBloqueo?: number;
+        } | null;
+      }
+    >();
+
+    const unicos = Array.from(new Set(cips.map((c) => String(c || '').trim()).filter(Boolean)));
+    if (unicos.length === 0) return mapa;
+
+    const ahora = new Date();
+    const hace24h = new Date(Date.now() - COOLDOWN_ACTUALIZACION_MS);
+
+    const [bloqueosSeg, overridesCooldown, recientes24h] = await Promise.all([
+      this.prisma.colegiadoSeguridadBloqueo.findMany({
+        where: {
+          cip: { in: unicos },
+          activo: true,
+          bloqueadoHasta: { gt: ahora },
+        },
+        orderBy: { updatedAt: 'desc' },
+      }),
+      this.prisma.colegiadoSeguridadBloqueo.findMany({
+        where: {
+          cip: { in: unicos },
+          motivo: 'DESBLOQUEO_COOLDOWN_ADMIN',
+          desbloqueadoAt: { gte: hace24h },
+        },
+        orderBy: { desbloqueadoAt: 'desc' },
+      }),
+      this.prisma.colegiadoActualizacion.findMany({
+        where: {
+          cip: { in: unicos },
+          createdAt: { gte: hace24h },
+          estadoRevision: { in: ['NO_REQUIERE', 'APROBADA'] },
+          estado: { notIn: ['ERROR_SINCRONIZACION', 'RECHAZADO'] },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    const segPorCip = new Map<string, any>();
+    for (const b of bloqueosSeg) {
+      if (b.cip && !segPorCip.has(b.cip)) segPorCip.set(b.cip, b);
+    }
+
+    const overridePorCip = new Map<string, number>();
+    for (const ov of overridesCooldown) {
+      if (ov.cip && ov.desbloqueadoAt && !overridePorCip.has(ov.cip)) {
+        overridePorCip.set(ov.cip, new Date(ov.desbloqueadoAt).getTime());
+      }
+    }
+
+    const actsPorCip = new Map<string, any[]>();
+    for (const a of recientes24h) {
+      if (a.motivoRevision === 'EDICION_ADMINISTRATIVA') continue;
+      const corte = overridePorCip.get(a.cip) || 0;
+      if (new Date(a.createdAt).getTime() <= corte) continue;
+      const list = actsPorCip.get(a.cip) || [];
+      list.push(a);
+      actsPorCip.set(a.cip, list);
+    }
+
+    for (const cip of unicos) {
+      const seg = segPorCip.get(cip);
+      const acts = actsPorCip.get(cip) || [];
+      const cooldown = acts.length > 0 ? this.verificarCooldownActualizacion(acts[0], acts.length) : null;
+
+      if (seg && cooldown?.bloqueado) {
+        const hastaMax =
+          new Date(seg.bloqueadoHasta).getTime() >= new Date(cooldown.proximaFechaDisponible).getTime()
+            ? new Date(seg.bloqueadoHasta).toISOString()
+            : cooldown.proximaFechaDisponible;
+        mapa.set(cip, {
+          bloqueado: true,
+          estadoBloqueo: 'BLOQUEADO',
+          bloqueoInfo: {
+            tipo: 'AMBOS',
+            descripcion: `Seguridad (${seg.motivo || 'Preguntas'}) + Espera ${cooldown.cooldownHoras}h`,
+            bloqueadoHasta: hastaMax,
+            nivelBloqueo: Number(seg.intentosFallidos || 1),
+          },
+        });
+      } else if (seg) {
+        const ms = new Date(seg.bloqueadoHasta).getTime() - Date.now();
+        const { tiempoTexto } = this.construirTextoRestante(Math.max(0, ms));
+        const etiquetaMotivo =
+          seg.motivo === 'EXCESO_INTENTOS_PREGUNTAS'
+            ? `Preguntas (${tiempoTexto})`
+            : seg.motivo === 'FALLO_IDENTIFICACION'
+            ? `Identificación (${tiempoTexto})`
+            : `Seguridad (${tiempoTexto})`;
+        mapa.set(cip, {
+          bloqueado: true,
+          estadoBloqueo: 'BLOQUEADO',
+          bloqueoInfo: {
+            tipo: 'SEGURIDAD',
+            descripcion: etiquetaMotivo,
+            bloqueadoHasta: new Date(seg.bloqueadoHasta).toISOString(),
+            nivelBloqueo: Number(seg.intentosFallidos || 1),
+          },
+        });
+      } else if (cooldown?.bloqueado) {
+        mapa.set(cip, {
+          bloqueado: true,
+          estadoBloqueo: 'BLOQUEADO',
+          bloqueoInfo: {
+            tipo: 'COOLDOWN_EDICION',
+            descripcion: `Espera edición ${cooldown.cooldownHoras}h (${cooldown.tiempoTexto})`,
+            bloqueadoHasta: cooldown.proximaFechaDisponible,
+          },
+        });
+      } else {
+        mapa.set(cip, {
+          bloqueado: false,
+          estadoBloqueo: 'DESBLOQUEADO',
+          bloqueoInfo: null,
+        });
+      }
+    }
+
+    return mapa;
+  }
+
+  /**
    * Lista actualizaciones.
    * - Por defecto (`agrupado !== 'false'` e `incluirHistorial !== 'true'` y sin filtro específico de `estadoRevision = 'PENDIENTE'`):
-   *   agrupa por CIP mostrando la última modificación de cada colegiado + contador de versiones (`totalVersiones`).
+   *   agrupa por CIP mostrando la última modificación de cada colegiado + contador de versiones (`totalVersiones`) + estado de bloqueo in-situ.
    * - Cuando `estadoRevision = 'PENDIENTE'` o `incluirHistorial = 'true'`: lista fila a fila con paginación.
    */
   async listarActualizaciones(filtros: FiltroActualizacionesDto) {
@@ -2591,6 +2747,9 @@ export class ActualizacionDatosService {
     const totalPendientesRevision = await this.prisma.colegiadoActualizacion.count({
       where: { estadoRevision: 'PENDIENTE' },
     });
+
+    const filtroBloqueo =
+      filtros.estadoBloqueo && filtros.estadoBloqueo !== 'TODOS' ? filtros.estadoBloqueo : null;
 
     const modoFilaPorFila =
       filtros.incluirHistorial === 'true' ||
@@ -2608,13 +2767,24 @@ export class ActualizacionDatosService {
         this.prisma.colegiadoActualizacion.count({ where }),
       ]);
 
-      return {
-        data: data.map((d) => ({
+      const mapaBloqueos = await this.obtenerMapaEstadoBloqueosPorCips(data.map((d) => d.cip));
+      const enriquecidos = data.map((d) => {
+        const est = mapaBloqueos.get(d.cip) || {
+          bloqueado: false,
+          estadoBloqueo: 'DESBLOQUEADO' as const,
+          bloqueoInfo: null,
+        };
+        return {
           ...d,
           fechaModificacion: d.createdAt || d.updatedAt,
           emailEnviado: d.estado === 'EMAIL_ENVIADO',
           totalVersiones: 1,
-        })),
+          ...est,
+        };
+      });
+
+      return {
+        data: enriquecidos,
         total,
         totalPendientesRevision,
         page,
@@ -2639,17 +2809,34 @@ export class ActualizacionDatosService {
       }
     }
 
-    const listaAgrupada = Array.from(agrupadosMap.values());
+    let listaAgrupada = Array.from(agrupadosMap.values());
+    const mapaBloqueos = await this.obtenerMapaEstadoBloqueosPorCips(listaAgrupada.map((x) => x.registro.cip));
+
+    if (filtroBloqueo) {
+      listaAgrupada = listaAgrupada.filter((x) => {
+        const est = mapaBloqueos.get(x.registro.cip);
+        return filtroBloqueo === 'BLOQUEADO' ? Boolean(est?.bloqueado) : !est?.bloqueado;
+      });
+    }
+
     const total = listaAgrupada.length;
     const paginados = listaAgrupada.slice(skip, skip + limit);
 
     return {
-      data: paginados.map(({ registro, totalVersiones }) => ({
-        ...registro,
-        fechaModificacion: registro.createdAt || registro.updatedAt,
-        emailEnviado: registro.estado === 'EMAIL_ENVIADO',
-        totalVersiones,
-      })),
+      data: paginados.map(({ registro, totalVersiones }) => {
+        const est = mapaBloqueos.get(registro.cip) || {
+          bloqueado: false,
+          estadoBloqueo: 'DESBLOQUEADO' as const,
+          bloqueoInfo: null,
+        };
+        return {
+          ...registro,
+          fechaModificacion: registro.createdAt || registro.updatedAt,
+          emailEnviado: registro.estado === 'EMAIL_ENVIADO',
+          totalVersiones,
+          ...est,
+        };
+      }),
       total,
       totalPendientesRevision,
       page,
@@ -2847,14 +3034,39 @@ export class ActualizacionDatosService {
 
   async listarBloqueosActivos() {
     const ahora = new Date();
-    const data = await this.prisma.colegiadoSeguridadBloqueo.findMany({
+    const bloqueos = await this.prisma.colegiadoSeguridadBloqueo.findMany({
       where: {
         activo: true,
         bloqueadoHasta: { gt: ahora },
       },
       orderBy: { updatedAt: 'desc' },
     });
-    return { total: data.length, data };
+
+    const enriquecidos = await Promise.all(
+      bloqueos.map(async (b) => {
+        let nombres = '';
+        let dni = b.dni || '';
+        let email = '';
+        if (b.cip) {
+          try {
+            const col = await this.legacyService.getColegiadoByNumero(b.cip);
+            if (col) {
+              nombres = [col.NOMBRES, col.APELLIDO_PATERNO, col.APELLIDO_MATERNO].filter(Boolean).join(' ').trim();
+              dni = String(col.DNI || dni).trim();
+              email = String(col.EMAIL || '').trim();
+            }
+          } catch {}
+        }
+        return {
+          ...b,
+          nombres: nombres || null,
+          dni: dni || null,
+          email: email || null,
+        };
+      }),
+    );
+
+    return { total: enriquecidos.length, data: enriquecidos };
   }
 
   async desbloquearCipAdministrativo(
@@ -2865,15 +3077,58 @@ export class ActualizacionDatosService {
     userAgent?: string,
   ) {
     const cipClean = String(cip || '').trim();
+    if (!dto.motivo || dto.motivo.trim().length < 10) {
+      throw new BadRequestException('Debe ingresar un motivo válido (mínimo 10 caracteres) para registrar el desbloqueo.');
+    }
+
+    // Validar que no sea un colegiado FALLECIDO
+    try {
+      const col = await this.legacyService.getColegiadoByNumero(cipClean);
+      const est = await this.validarEstadoColegiadoParaActualizacion(col);
+      if (est.bloqueado && est.tipo === 'FALLECIDO') {
+        throw new ForbiddenException('No es posible desbloquear a un colegiado registrado con estado FALLECIDO.');
+      }
+    } catch (err: any) {
+      if (err instanceof ForbiddenException) throw err;
+    }
+
     const res = await this.prisma.colegiadoSeguridadBloqueo.updateMany({
       where: { cip: cipClean, activo: true },
       data: {
         activo: false,
+        intentosFallidos: 0,
+        bloqueadoHasta: null,
         desbloqueadoAt: new Date(),
         desbloqueadoPor: usuarioId,
-        desbloqueadoMotivo: dto.motivo,
+        desbloqueadoMotivo: dto.motivo.trim(),
       },
     });
+
+    // Limpiar sesiones pendientes para que el colegiado pueda volver a iniciar limpio
+    await this.prisma.actualizacionSesion
+      .deleteMany({
+        where: { cip: cipClean, estado: { not: 'COMPLETADA' } },
+      })
+      .catch(() => {});
+
+    // Si se solicitó liberar también la espera de edición (2h/24h), registrar marcador auditable sin mutar historial
+    let cooldownLiberado = false;
+    if (dto.liberarCooldownEdicion) {
+      await this.prisma.colegiadoSeguridadBloqueo.create({
+        data: {
+          cip: cipClean,
+          intentosFallidos: 0,
+          bloqueadoHasta: null,
+          ipAddress: ip.slice(0, 45),
+          motivo: 'DESBLOQUEO_COOLDOWN_ADMIN',
+          activo: false,
+          desbloqueadoAt: new Date(),
+          desbloqueadoPor: usuarioId,
+          desbloqueadoMotivo: dto.motivo.trim(),
+        },
+      });
+      cooldownLiberado = true;
+    }
 
     await this.auditService.log({
       userId: usuarioId,
@@ -2884,7 +3139,8 @@ export class ActualizacionDatosService {
         subAction: 'DESBLOQUEO_ADMINISTRATIVO',
         cip: cipClean,
         registrosDesbloqueados: res.count,
-        motivo: dto.motivo,
+        liberarCooldownEdicion: cooldownLiberado,
+        motivo: dto.motivo.trim(),
       },
       ipAddress: ip,
       userAgent,
@@ -2893,10 +3149,361 @@ export class ActualizacionDatosService {
     return {
       success: true,
       desbloqueados: res.count,
+      cooldownLiberado,
       message:
-        res.count > 0
-          ? `Bloqueo de seguridad levantado administrativamente para el CIP ${cipClean}.`
+        res.count > 0 || cooldownLiberado
+          ? `El colegiado CIP ${cipClean} fue desbloqueado correctamente. La acción quedó registrada en auditoría.`
           : `El CIP ${cipClean} no presentaba bloqueos activos.`,
+    };
+  }
+
+  /**
+   * Consulta en vivo la ficha maestra de un colegiado en LEGACY_DB + su estado actual de bloqueo
+   * para edición administrativa in-situ dentro del módulo Actualización de Datos.
+   */
+  async obtenerColegiadoParaEdicionAdmin(cip: string) {
+    const cipClean = String(cip || '').trim();
+    if (!cipClean) {
+      throw new BadRequestException('Debe indicar un número de CIP válido.');
+    }
+
+    const colegiado = await this.legacyService.getColegiadoByNumero(cipClean);
+    if (!colegiado) {
+      throw new NotFoundException(`No se encontró ningún colegiado con CIP ${cipClean}.`);
+    }
+
+    const estadoCol = await this.validarEstadoColegiadoParaActualizacion(colegiado);
+    const ultimaAct = await this.obtenerUltimaActualizacionAplicada(cipClean);
+    const ficha = this.construirFichaColegiado(colegiado, ultimaAct);
+    const mapaBloqueos = await this.obtenerMapaEstadoBloqueosPorCips([ficha.cip]);
+    const estadoBloqueo = mapaBloqueos.get(ficha.cip) || {
+      bloqueado: false,
+      estadoBloqueo: 'DESBLOQUEADO' as const,
+      bloqueoInfo: null,
+    };
+
+    return {
+      colegiado: ficha,
+      esFallecido: estadoCol.bloqueado && estadoCol.tipo === 'FALLECIDO',
+      estadoColegiadoAviso: estadoCol.bloqueado ? estadoCol.mensaje : null,
+      ...estadoBloqueo,
+    };
+  }
+
+  /**
+   * Edición administrativa in-situ de datos de un colegiado (sin redirección a otros módulos).
+   * - Registra nueva fila inmutable en `colegiado_actualizaciones`
+   * - Sincroniza en `LEGACY_DB` (`DBCIPCusco`)
+   * - Restringe cambios de filiación (`fechaNacimiento` / `sexo`) exclusivamente a ADMINISTRADOR
+   * - Registra trazabilidad completa en `audit_logs` (old vs new + motivo)
+   * - Opcionalmente desbloquea simultáneamente y notifica por correo
+   */
+  async editarColegiadoAdministrativo(
+    cip: string,
+    dto: EditarColegiadoAdminDto,
+    usuarioId: string,
+    userRol: string,
+    ip: string,
+    userAgent?: string,
+  ) {
+    const cipClean = String(cip || '').trim();
+    const rolUpper = String(userRol || '').toUpperCase().trim();
+    const esAdmin = rolUpper === 'ADMINISTRADOR' || rolUpper === 'SUPER_ADMINISTRADOR';
+
+    if (!dto.motivo || dto.motivo.trim().length < 10) {
+      throw new BadRequestException('Debe ingresar un motivo válido (mínimo 10 caracteres) para registrar esta modificación.');
+    }
+
+    const colegiado = await this.legacyService.getColegiadoByNumero(cipClean);
+    if (!colegiado) {
+      throw new NotFoundException(`No se encontró ningún colegiado con CIP ${cipClean}.`);
+    }
+
+    const estadoCol = await this.validarEstadoColegiadoParaActualizacion(colegiado);
+    if (estadoCol.bloqueado && estadoCol.tipo === 'FALLECIDO') {
+      throw new ForbiddenException('No es posible editar los datos de un colegiado registrado con estado FALLECIDO.');
+    }
+
+    const ultimaAct = await this.obtenerUltimaActualizacionAplicada(cipClean);
+    const datosActuales = this.construirFichaColegiado(colegiado, ultimaAct);
+
+    const norm = this.validarYNormalizarPayload(
+      {
+        sessionToken: 'admin-edit',
+        email: dto.email,
+        celular: dto.celular,
+        fechaNacimiento: dto.fechaNacimiento || datosActuales.fechaNacimiento || undefined,
+        sexo: dto.sexo || datosActuales.sexo || undefined,
+        direccion: dto.direccion ?? datosActuales.direccion ?? undefined,
+        referencia: dto.referencia ?? datosActuales.referencia ?? undefined,
+        departamento: dto.departamento ?? datosActuales.departamento ?? undefined,
+        provincia: dto.provincia ?? datosActuales.provincia ?? undefined,
+        distrito: dto.distrito ?? datosActuales.distrito ?? undefined,
+        estadoCivil: dto.estadoCivil ?? datosActuales.estadoCivil ?? undefined,
+        aceptoTerminos: true,
+        consienteComunicacionesOpcionales: false,
+      } as SolicitarActualizacionDto,
+      datosActuales,
+    );
+
+    const fnActual = String(datosActuales.fechaNacimiento || '').slice(0, 10);
+    const fnNueva = String(norm.fechaNacimientoNuevo || '').slice(0, 10);
+    const cambioFechaNac = Boolean(fnActual) && Boolean(fnNueva) && fnNueva !== fnActual;
+    const sexoActual = String(datosActuales.sexo || '').trim().toUpperCase();
+    const sexoNuevo = String(norm.sexoNuevo || '').trim().toUpperCase();
+    const cambioSexo = Boolean(sexoActual) && Boolean(sexoNuevo) && sexoNuevo !== sexoActual;
+
+    if ((cambioFechaNac || cambioSexo) && !esAdmin) {
+      throw new ForbiddenException(
+        'Solo un usuario con rol ADMINISTRADOR puede modificar la fecha de nacimiento o el sexo del colegiado.',
+      );
+    }
+
+    const correoAnterior = String(datosActuales.email || '').trim().toLowerCase();
+    const cambioEmail = Boolean(correoAnterior !== norm.emailNuevo);
+    const cambioCelular =
+      this.normalizarCelularComparable(norm.celularNuevo) !== this.normalizarCelularComparable(datosActuales.celular);
+
+    const formatearSexo = (s: string | null | undefined) => {
+      const v = String(s || '').trim().toUpperCase();
+      if (v === 'M') return 'Masculino';
+      if (v === 'F') return 'Femenino';
+      return v || 'Sin registro';
+    };
+
+    const cambiosRealizados: Array<{ campo: string; anterior: string; nuevo: string }> = [];
+    const registrarCambio = (campo: string, anterior: string | null | undefined, nuevo: string | null | undefined) => {
+      const a = String(anterior || '').trim();
+      const n = String(nuevo || '').trim();
+      if (a.toLowerCase() !== n.toLowerCase()) {
+        cambiosRealizados.push({
+          campo,
+          anterior: a || 'Sin registro',
+          nuevo: n || 'Sin registro',
+        });
+      }
+    };
+
+    if (cambioEmail) {
+      cambiosRealizados.push({
+        campo: 'Correo electrónico',
+        anterior: correoAnterior || 'Sin registro',
+        nuevo: norm.emailNuevo,
+      });
+    }
+    if (cambioCelular) {
+      cambiosRealizados.push({
+        campo: 'Teléfono celular',
+        anterior: String(datosActuales.celular || '').trim() || 'Sin registro',
+        nuevo: norm.celularNuevo,
+      });
+    }
+    registrarCambio('Dirección domiciliaria', datosActuales.direccion, norm.direccionNuevo);
+    registrarCambio('Referencia domiciliaria', datosActuales.referencia, norm.referenciaNuevo);
+    registrarCambio('Departamento', datosActuales.departamento, norm.departamentoNuevo);
+    registrarCambio('Provincia', datosActuales.provincia, norm.provinciaNuevo);
+    registrarCambio('Distrito', datosActuales.distrito, norm.distritoNuevo);
+    registrarCambio('Fecha de nacimiento', fnActual, fnNueva);
+    if (sexoActual !== sexoNuevo) {
+      cambiosRealizados.push({
+        campo: 'Sexo',
+        anterior: formatearSexo(sexoActual),
+        nuevo: formatearSexo(sexoNuevo),
+      });
+    }
+    registrarCambio('Estado civil', datosActuales.estadoCivil, norm.estadoCivilNuevo);
+
+    if (cambiosRealizados.length === 0 && !dto.desbloquearAlGuardar) {
+      throw new BadRequestException('No se detectaron modificaciones en los datos del colegiado.');
+    }
+
+    const politica = await this.obtenerPoliticaPrivacidadActiva();
+
+    // 1. Insertar fila inmutable en APP_DB primero
+    const registro = await this.prisma.colegiadoActualizacion.create({
+      data: {
+        colegiadoId: datosActuales.colegiadoId,
+        cip: datosActuales.cip,
+        dni: datosActuales.dni,
+        nombres: datosActuales.nombreCompleto,
+        emailAnterior: datosActuales.email || null,
+        emailNuevo: norm.emailNuevo,
+        celularAnterior: datosActuales.celular || null,
+        celularNuevo: norm.celularNuevo,
+        fechaNacimientoAnterior: datosActuales.fechaNacimiento || null,
+        fechaNacimientoNuevo: norm.fechaNacimientoNuevo,
+        sexoAnterior: datosActuales.sexo || null,
+        sexoNuevo: norm.sexoNuevo,
+        direccionAnterior: datosActuales.direccion || null,
+        direccionNuevo: norm.direccionNuevo,
+        departamentoAnterior: datosActuales.departamento || null,
+        departamentoNuevo: norm.departamentoNuevo,
+        provinciaAnterior: datosActuales.provincia || null,
+        provinciaNuevo: norm.provinciaNuevo,
+        distritoAnterior: datosActuales.distrito || null,
+        distritoNuevo: norm.distritoNuevo,
+        referenciaAnterior: datosActuales.referencia || null,
+        referenciaNuevo: norm.referenciaNuevo,
+        estadoCivilAnterior: datosActuales.estadoCivil || null,
+        estadoCivilNuevo: norm.estadoCivilNuevo,
+        ipAddress: ip.slice(0, 45),
+        userAgent: String(userAgent || 'admin').slice(0, 500),
+        estado: 'SINCRONIZANDO',
+        aceptoTerminos: true,
+        terminosVersion: politica.version,
+        terminosHash: politica.textoHash,
+        aceptoTerminosAt: new Date(),
+        consienteComunicacionesOpcionales: false,
+        requiereRevision: false,
+        motivoRevision: 'EDICION_ADMINISTRATIVA',
+        estadoRevision: 'APROBADA',
+        revisadoPor: usuarioId,
+        revisadoAt: new Date(),
+        observacionRevision: dto.motivo.trim(),
+        otpVerificado: false,
+      },
+    });
+
+    // 2. Sincronizar con LEGACY_DB
+    try {
+      await this.legacyService.actualizarDatosColegiado(datosActuales.cip, {
+        email: norm.emailNuevo,
+        celular: norm.celularNuevo,
+        fechaNacimiento: norm.fechaNacimientoNuevo,
+        sexo: norm.sexoNuevo,
+        direccion: norm.direccionNuevo,
+        referencia: norm.referenciaNuevo,
+        departamento: norm.departamentoNuevo,
+        provincia: norm.provinciaNuevo,
+        distrito: norm.distritoNuevo,
+        estadoCivil: norm.estadoCivilNuevo,
+      });
+    } catch (legErr: any) {
+      await this.prisma.colegiadoActualizacion
+        .update({ where: { id: registro.id }, data: { estado: 'ERROR_SINCRONIZACION' } })
+        .catch(() => {});
+      throw new ServiceUnavailableException(
+        'No se pudo completar la sincronización en el padrón institucional. Ningún dato fue alterado; intente nuevamente.',
+      );
+    }
+
+    // 3. Desbloqueo simultáneo opcional (solo ADMINISTRADOR)
+    let desbloqueadoSimultaneo = false;
+    if (dto.desbloquearAlGuardar && esAdmin) {
+      await this.desbloquearCipAdministrativo(
+        datosActuales.cip,
+        { motivo: `Desbloqueo simultáneo por edición administrativa: ${dto.motivo.trim()}`.slice(0, 300), liberarCooldownEdicion: true },
+        usuarioId,
+        ip,
+        userAgent,
+      );
+      desbloqueadoSimultaneo = true;
+    }
+
+    // 4. Notificación por correo opcional (por defecto activa)
+    const anioRegistro = new Date(registro.createdAt || Date.now()).getFullYear();
+    const codigoVerif = generarCodigoVerificacionOfuscado(
+      datosActuales.nombreCompleto,
+      datosActuales.dni,
+      anioRegistro,
+    );
+
+    let emailEnviado = false;
+    let alertaCorreoAnteriorEnviada = false;
+    if (dto.notificarCorreo !== false) {
+      try {
+        emailEnviado = await this.emailService.enviarConstanciaActualizacion({
+          cip: datosActuales.cip,
+          dni: datosActuales.dni,
+          nombres: datosActuales.nombreCompleto,
+          fechaIngreso: datosActuales.fechaIngreso,
+          fechaUltimoPago: datosActuales.fechaUltimoPago,
+          email: norm.emailNuevo,
+          correoAnterior: cambioEmail && correoAnterior ? correoAnterior : undefined,
+          cambiosRealizados,
+          celular: norm.celularNuevo,
+          fechaNacimiento: norm.fechaNacimientoNuevo,
+          sexo: norm.sexoNuevo,
+          estadoCivil: norm.estadoCivilNuevo,
+          departamento: norm.departamentoNuevo,
+          provincia: norm.provinciaNuevo,
+          distrito: norm.distritoNuevo,
+          direccion: norm.direccionNuevo,
+          referencia: norm.referenciaNuevo,
+          fechaRegistro: registro.createdAt,
+          idOperacion: registro.id,
+          codigoVerificacion: codigoVerif.conGuiones,
+        });
+      } catch (err: any) {
+        this.logger.warn(`No se pudo enviar constancia de edición admin a ${norm.emailNuevo}: ${err.message}`);
+      }
+
+      if (correoAnterior && (cambioEmail || cambioCelular)) {
+        try {
+          alertaCorreoAnteriorEnviada = await this.emailService.enviarAlertaCorreoAnterior({
+            cip: datosActuales.cip,
+            nombres: datosActuales.nombreCompleto,
+            correoAnterior,
+            correoNuevo: norm.emailNuevo,
+            celularNuevo: norm.celularNuevo,
+            motivo: 'Actualización administrativa realizada por el Consejo Departamental Cusco',
+            fechaRegistro: registro.createdAt,
+            idOperacion: registro.id,
+            canalArcoEmail: politica.canalArcoEmail,
+          });
+        } catch {}
+      }
+    }
+
+    await this.prisma.colegiadoActualizacion
+      .update({
+        where: { id: registro.id },
+        data: {
+          estado: emailEnviado ? 'EMAIL_ENVIADO' : 'ACTUALIZADO',
+          alertaCorreoAnteriorEnviada,
+        },
+      })
+      .catch(() => {});
+
+    // 5. Auditoría inmutable
+    await this.auditService.log({
+      userId: usuarioId,
+      action: 'UPDATE',
+      entity: 'colegiado_actualizacion',
+      entityId: registro.id,
+      changes: {
+        subAction: 'EDICION_ADMINISTRATIVA',
+        cip: datosActuales.cip,
+        motivo: dto.motivo.trim(),
+        desbloqueadoSimultaneo,
+        codigoVerificacion: codigoVerif.conGuiones,
+        email: { old: datosActuales.email, new: norm.emailNuevo },
+        celular: { old: datosActuales.celular, new: norm.celularNuevo },
+        fechaNacimiento: { old: datosActuales.fechaNacimiento, new: norm.fechaNacimientoNuevo },
+        sexo: { old: datosActuales.sexo, new: norm.sexoNuevo },
+        direccion: { old: datosActuales.direccion, new: norm.direccionNuevo },
+        referencia: { old: datosActuales.referencia, new: norm.referenciaNuevo },
+        departamento: { old: datosActuales.departamento, new: norm.departamentoNuevo },
+        provincia: { old: datosActuales.provincia, new: norm.provinciaNuevo },
+        distrito: { old: datosActuales.distrito, new: norm.distritoNuevo },
+        estadoCivil: { old: datosActuales.estadoCivil, new: norm.estadoCivilNuevo },
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return {
+      success: true,
+      emailEnviado,
+      desbloqueadoSimultaneo,
+      codigoVerificacion: codigoVerif.conGuiones,
+      message: desbloqueadoSimultaneo
+        ? `Los datos del colegiado CIP ${datosActuales.cip} fueron actualizados y su acceso fue desbloqueado correctamente.`
+        : `Los datos del colegiado CIP ${datosActuales.cip} se actualizaron correctamente y ya están reflejados en el padrón.`,
+      data: {
+        ...registro,
+        estado: emailEnviado ? 'EMAIL_ENVIADO' : 'ACTUALIZADO',
+      },
     };
   }
 

@@ -10,6 +10,7 @@ import {
   IsBoolean,
   Equals,
   MaxLength,
+  MinLength,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 
@@ -178,9 +179,89 @@ export class ResolverRevisionDto {
 export class DesbloquearCipDto {
   @IsString()
   @IsNotEmpty({ message: 'Debe indicar el motivo del desbloqueo administrativo' })
-  @MaxLength(200)
+  @MinLength(10, { message: 'El motivo del desbloqueo debe tener al menos 10 caracteres' })
+  @MaxLength(300)
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   motivo: string;
+
+  @IsOptional()
+  @IsBoolean()
+  liberarCooldownEdicion?: boolean;
+}
+
+export class EditarColegiadoAdminDto {
+  @IsEmail({}, { message: 'El correo electrónico no tiene un formato válido' })
+  @IsNotEmpty({ message: 'El correo electrónico es obligatorio' })
+  @MaxLength(150)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value))
+  email: string;
+
+  @IsString()
+  @IsNotEmpty({ message: 'El número de celular es obligatorio' })
+  @MaxLength(30)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  celular: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  fechaNacimiento?: string;
+
+  @IsOptional()
+  @IsIn(['M', 'F', '1', '2', ''], { message: 'El sexo debe ser M (Masculino) o F (Femenino)' })
+  sexo?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  direccion?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  referencia?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  departamento?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  provincia?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  distrito?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  estadoCivil?: string;
+
+  @IsString()
+  @IsNotEmpty({ message: 'Debe indicar el motivo de la modificación administrativa' })
+  @MinLength(10, { message: 'El motivo de la modificación debe tener al menos 10 caracteres' })
+  @MaxLength(300)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  motivo: string;
+
+  @IsOptional()
+  @IsBoolean()
+  desbloquearAlGuardar?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  notificarCorreo?: boolean;
 }
 
 export class GuardarPoliticaPrivacidadDto {
@@ -288,6 +369,10 @@ export class FiltroActualizacionesDto {
   @IsOptional()
   @IsIn(['TODAS', 'NO_REQUIERE', 'PENDIENTE', 'APROBADA', 'RECHAZADA'])
   estadoRevision?: string;
+
+  @IsOptional()
+  @IsIn(['TODOS', 'BLOQUEADO', 'DESBLOQUEADO'])
+  estadoBloqueo?: string;
 
   @IsOptional()
   @IsString()

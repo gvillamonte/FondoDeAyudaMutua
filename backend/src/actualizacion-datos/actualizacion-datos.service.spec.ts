@@ -766,4 +766,144 @@ describe('ActualizacionDatosService (CIP+DNI+CAPTCHA -> Correo OTP 5 min -> Preg
       expect(escapeHtml('<script>x</script>')).toBe('&lt;script&gt;x&lt;/script&gt;');
     });
   });
+
+  describe('Gestión administrativa in-situ: Desbloqueo y Edición de Colegiados', () => {
+    it('desbloquearCipAdministrativo exige motivo >= 10 caracteres, libera bloqueos/cooldown y audita', async () => {
+      await expect(
+        service.desbloquearCipAdministrativo('123456', { motivo: 'corto' }, 'admin-1', '127.0.0.1', 'jest'),
+      ).rejects.toThrow(BadRequestException);
+
+      const res = await service.desbloquearCipAdministrativo(
+        '123456',
+        { motivo: 'Identidad validada presencialmente con DNI original', liberarCooldownEdicion: true },
+        'admin-1',
+        '127.0.0.1',
+        'jest',
+      );
+
+      expect(res.success).toBe(true);
+      expect(res.cooldownLiberado).toBe(true);
+      expect(prismaMock.colegiadoSeguridadBloqueo.updateMany).toHaveBeenCalled();
+      expect(prismaMock.colegiadoSeguridadBloqueo.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            cip: '123456',
+            motivo: 'DESBLOQUEO_COOLDOWN_ADMIN',
+            activo: false,
+          }),
+        }),
+      );
+      expect(auditServiceMock.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'admin-1',
+          entity: 'colegiado_seguridad_bloqueo',
+          changes: expect.objectContaining({
+            subAction: 'DESBLOQUEO_ADMINISTRATIVO',
+            liberarCooldownEdicion: true,
+          }),
+        }),
+      );
+    });
+
+    it('editarColegiadoAdministrativo protege FALLECIDO, restringe filiación a ADMINISTRADOR y permite edición+desbloqueo auditado', async () => {
+      // 1) Bloquea FALLECIDO
+      legacyServiceMock.getColegiadoByNumero.mockResolvedValueOnce({
+        ...colegiadoBase,
+        ESTADO_COLEGIADO_COD: '5',
+        ESTADO_COLEGIADO: 'Fallecido',
+      });
+      await expect(
+        service.editarColegiadoAdministrativo(
+          '123456',
+          { email: 'nuevo@gmail.com', celular: '+51 984111222', motivo: 'Corrección solicitada en oficina' },
+          'admin-1',
+          'ADMINISTRADOR',
+          '127.0.0.1',
+          'jest',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 2) OPERADOR_PAGOS no puede modificar fecha de nacimiento o sexo
+      await expect(
+        service.editarColegiadoAdministrativo(
+          '123456',
+          {
+            email: 'juan.perez@cipcusco.org.pe',
+            celular: '+51 984111222',
+            fechaNacimiento: '1989-05-15',
+            motivo: 'Intento de cambio de fecha por operador',
+          },
+          'op-1',
+          'OPERADOR_PAGOS',
+          '127.0.0.1',
+          'jest',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 3) Rechaza guardar si no hay cambios reales
+      await expect(
+        service.editarColegiadoAdministrativo(
+          '123456',
+          {
+            email: 'juan.perez@cipcusco.org.pe',
+            celular: '984111222',
+            fechaNacimiento: '1988-05-15',
+            sexo: 'M',
+            direccion: 'AV. PARDO 450 CUSCO',
+            referencia: 'FRENTE AL PARQUE ESPAÑA',
+            departamento: 'CUSCO',
+            provincia: 'CUSCO',
+            distrito: 'WANCHAQ',
+            estadoCivil: 'Soltero(a)',
+            motivo: 'Sin ningún cambio real en los campos',
+          },
+          'admin-1',
+          'ADMINISTRADOR',
+          '127.0.0.1',
+          'jest',
+        ),
+      ).rejects.toThrow(BadRequestException);
+
+      // 4) Edición exitosa con cambio de correo + desbloqueo simultáneo por ADMINISTRADOR
+      const res: any = await service.editarColegiadoAdministrativo(
+        '123456',
+        {
+          email: 'correo.corregido@gmail.com',
+          celular: '+51 984111222',
+          motivo: 'Colegiado solicitó cambio de correo presencialmente con DNI',
+          desbloquearAlGuardar: true,
+          notificarCorreo: true,
+        },
+        'admin-1',
+        'ADMINISTRADOR',
+        '127.0.0.1',
+        'jest',
+      );
+
+      expect(res.success).toBe(true);
+      expect(res.desbloqueadoSimultaneo).toBe(true);
+      expect(res.codigoVerificacion).toBeDefined();
+      expect(legacyServiceMock.actualizarDatosColegiado).toHaveBeenCalledWith(
+        '123456',
+        expect.objectContaining({ email: 'correo.corregido@gmail.com' }),
+      );
+      expect(emailServiceMock.enviarConstanciaActualizacion).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: 'correo.corregido@gmail.com',
+          correoAnterior: 'juan.perez@cipcusco.org.pe',
+          codigoVerificacion: res.codigoVerificacion,
+        }),
+      );
+      expect(auditServiceMock.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'admin-1',
+          entity: 'colegiado_actualizacion',
+          changes: expect.objectContaining({
+            subAction: 'EDICION_ADMINISTRATIVA',
+            desbloqueadoSimultaneo: true,
+          }),
+        }),
+      );
+    });
+  });
 });

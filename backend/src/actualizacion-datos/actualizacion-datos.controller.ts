@@ -24,6 +24,7 @@ import {
   FiltroActualizacionesDto,
   ResolverRevisionDto,
   DesbloquearCipDto,
+  EditarColegiadoAdminDto,
   GuardarPoliticaPrivacidadDto,
 } from './dto/actualizacion-datos.dto';
 import {
@@ -186,11 +187,42 @@ export class ActualizacionDatosController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('ADMINISTRADOR')
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Levantar administrativamente un bloqueo de seguridad de 24h (solo ADMINISTRADOR)' })
+  @ApiOperation({ summary: 'Levantar administrativamente un bloqueo de seguridad / espera (solo ADMINISTRADOR)' })
   async desbloquearCip(@Param('cip') cip: string, @Body() dto: DesbloquearCipDto, @Req() req: any) {
     const ip = extractClientIp(req);
     const userAgent = String(req.headers?.['user-agent'] || 'unknown');
     return this.service.desbloquearCipAdministrativo(cip, dto, req.user?.sub, ip, userAgent);
+  }
+
+  @Get('colegiado/:cip')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Consultar ficha viva y estado de bloqueo de un colegiado por CIP (in-situ)' })
+  async obtenerColegiadoParaEdicion(@Param('cip') cip: string) {
+    return this.service.obtenerColegiadoParaEdicionAdmin(cip);
+  }
+
+  @Put('colegiado/:cip')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Editar datos de un colegiado in-situ con motivo y auditoría inmutable' })
+  async editarColegiadoAdministrativo(
+    @Param('cip') cip: string,
+    @Body() dto: EditarColegiadoAdminDto,
+    @Req() req: any,
+  ) {
+    const ip = extractClientIp(req);
+    const userAgent = String(req.headers?.['user-agent'] || 'unknown');
+    return this.service.editarColegiadoAdministrativo(
+      cip,
+      dto,
+      req.user?.sub,
+      req.user?.rol || '',
+      ip,
+      userAgent,
+    );
   }
 
   @Get('politica-privacidad/historial')

@@ -150,14 +150,15 @@ describe('ActualizacionDatosService (CIP+DNI+CAPTCHA -> Correo OTP 5 min -> Preg
   });
 
   describe('generarCaptchaSvg (anti-OCR y sin nodos <text>)', () => {
-    it('debe renderizar trazos vectoriales deformados con ruido sin exponer nodos <text> ni el código en plano', () => {
+    it('debe renderizar trazos vectoriales curvos con ruido sin exponer nodos <text>, sin filtros frágiles ni el código en plano', () => {
       const { codigo, svgDataUri } = generarCaptchaSvg(5);
       expect(codigo).toHaveLength(5);
       expect(svgDataUri.startsWith('data:image/svg+xml;base64,')).toBe(true);
       const decoded = Buffer.from(svgDataUri.replace('data:image/svg+xml;base64,', ''), 'base64').toString('utf8');
       expect(decoded).not.toContain('<text');
+      expect(decoded).not.toContain('feDisplacementMap');
       expect(decoded).not.toContain(codigo);
-      expect(decoded).toContain('feDisplacementMap');
+      expect(decoded).toContain(' Q ');
       expect(decoded).toContain('<path ');
     });
   });

@@ -11,8 +11,8 @@ export interface PreguntaSeguridadCompleta extends PreguntaSeguridadPublica {
 }
 
 const CARACTERES_CAPTCHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
-const COLORES_TEXTO_CAPTCHA = ['#475569', '#52525B', '#6B2121', '#334155', '#64748B'];
-const COLORES_RUIDO_CAPTCHA = ['#94A3B8', '#64748B', '#7F1D1D', '#475569', '#A1A1AA'];
+const COLORES_TEXTO_CAPTCHA = ['#1E293B', '#334155', '#6B1D1D', '#3F3F46', '#475569'];
+const COLORES_RUIDO_CAPTCHA = ['#94A3B8', '#64748B', '#7F1D1D', '#9CA3AF'];
 
 // Trazos vectoriales normalizados (caja 0..10 x 0..14) para evitar nodos <text> en el SVG
 const GLIFOS_CAPTCHA: Record<string, Array<Array<[number, number]>>> = {
@@ -150,119 +150,118 @@ export function enmascararCorreo(email: string | null | undefined): string {
 }
 
 /**
- * Genera un CAPTCHA SVG ofuscado en el servidor (trazos vectoriales <path> sin nodos <text>).
+ * Genera un CAPTCHA SVG ofuscado en el servidor (trazos vectoriales curvos <path> sin nodos <text>
+ * y sin filtros SVG frágiles para garantizar renderizado 100% consistente en todos los navegadores).
  */
 export function generarCaptchaSvg(longitud = 5): { codigo: string; svgDataUri: string } {
   let codigo = '';
   const width = 180;
   const height = 48;
   const step = (width - 28) / longitud;
-  const warpSeed = crypto.randomInt(1, 9999);
 
-  // 1. Trama diagonal de fondo para bajar contraste y dificultar binarización OCR
+  // 1. Trama diagonal sutil de fondo
   const gridLines: string[] = [];
-  for (let gx = -height; gx < width + height; gx += 11) {
+  for (let gx = -height; gx < width + height; gx += 12) {
     const jitter = crypto.randomInt(-2, 3);
     gridLines.push(
-      `<line x1="${gx + jitter}" y1="0" x2="${gx + height - jitter}" y2="${height}" stroke="#94A3B8" stroke-width="0.7" opacity="0.32" />`,
+      `<line x1="${gx + jitter}" y1="0" x2="${gx + height - jitter}" y2="${height}" stroke="#94A3B8" stroke-width="0.7" opacity="0.24" />`,
     );
   }
 
-  // 2. Líneas curvas de interferencia detrás de los trazos
+  // 2. Líneas curvas de interferencia detrás de los caracteres
   const backLines: string[] = [];
-  for (let i = 0; i < 6; i++) {
-    const y1 = crypto.randomInt(2, height - 2);
-    const cy1 = crypto.randomInt(2, height - 2);
-    const cy2 = crypto.randomInt(2, height - 2);
-    const y2 = crypto.randomInt(2, height - 2);
+  for (let i = 0; i < 5; i++) {
+    const y1 = crypto.randomInt(3, height - 3);
+    const cy1 = crypto.randomInt(3, height - 3);
+    const cy2 = crypto.randomInt(3, height - 3);
+    const y2 = crypto.randomInt(3, height - 3);
     const color = COLORES_RUIDO_CAPTCHA[crypto.randomInt(0, COLORES_RUIDO_CAPTCHA.length)];
-    const sw = (1.1 + crypto.randomInt(0, 12) / 10).toFixed(1);
-    const op = (0.42 + crypto.randomInt(0, 22) / 100).toFixed(2);
+    const sw = (1.0 + crypto.randomInt(0, 7) / 10).toFixed(1);
+    const op = (0.30 + crypto.randomInt(0, 16) / 100).toFixed(2);
     backLines.push(
       `<path d="M 2 ${y1} C 58 ${cy1}, 122 ${cy2}, ${width - 2} ${y2}" stroke="${color}" stroke-width="${sw}" fill="none" opacity="${op}" />`,
     );
   }
 
-  // 3. Ruido granular (puntos y microsegmentos)
+  // 3. Ruido granular ligero
   const noise: string[] = [];
-  for (let i = 0; i < 48; i++) {
+  for (let i = 0; i < 36; i++) {
     const cx = crypto.randomInt(4, width - 4);
     const cy = crypto.randomInt(4, height - 4);
-    const r = (0.7 + crypto.randomInt(0, 13) / 10).toFixed(1);
+    const r = (0.7 + crypto.randomInt(0, 10) / 10).toFixed(1);
     const color = COLORES_RUIDO_CAPTCHA[crypto.randomInt(0, COLORES_RUIDO_CAPTCHA.length)];
-    const op = (0.28 + crypto.randomInt(0, 28) / 100).toFixed(2);
+    const op = (0.24 + crypto.randomInt(0, 20) / 100).toFixed(2);
     noise.push(`<circle cx="${cx}" cy="${cy}" r="${r}" fill="${color}" opacity="${op}" />`);
   }
 
-  // 4. Caracteres dibujados como trazos vectoriales <path> deformados (CERO nodos <text>)
+  // 4. Caracteres dibujados como trazos vectoriales curvos <path> (Q) con distorsión geométrica (CERO <text>)
   const glyphPaths: string[] = [];
   for (let i = 0; i < longitud; i++) {
     const c = CARACTERES_CAPTCHA[crypto.randomInt(0, CARACTERES_CAPTCHA.length)];
     codigo += c;
     const strokes = GLIFOS_CAPTCHA[c] || GLIFOS_CAPTCHA['X'];
-    const scaleX = 1.32 + crypto.randomInt(0, 22) / 100;
-    const scaleY = 1.38 + crypto.randomInt(0, 24) / 100;
-    const baseX = 16 + i * step + (crypto.randomInt(0, 11) - 5) * 0.7;
-    const baseY = 13 + (crypto.randomInt(0, 13) - 6) * 0.7;
-    const rotate = crypto.randomInt(-24, 25);
-    const skewX = crypto.randomInt(-15, 16);
+    const scaleX = 1.38 + crypto.randomInt(0, 20) / 100;
+    const scaleY = 1.45 + crypto.randomInt(0, 22) / 100;
+    const baseX = 15 + i * step + (crypto.randomInt(0, 9) - 4) * 0.6;
+    const baseY = 12 + (crypto.randomInt(0, 11) - 5) * 0.6;
+    const rotate = crypto.randomInt(-20, 21);
+    const skewX = crypto.randomInt(-12, 13);
     const color = COLORES_TEXTO_CAPTCHA[crypto.randomInt(0, COLORES_TEXTO_CAPTCHA.length)];
-    const sw = (2.1 + crypto.randomInt(0, 6) / 10).toFixed(1);
-    const op = (0.68 + crypto.randomInt(0, 15) / 100).toFixed(2);
+    const sw = (2.7 + crypto.randomInt(0, 5) / 10).toFixed(1);
+    const op = (0.86 + crypto.randomInt(0, 10) / 100).toFixed(2);
 
     const cx = (baseX + 5 * scaleX).toFixed(1);
     const cy = (baseY + 7 * scaleY).toFixed(1);
 
-    const dParts = strokes.map((poly) =>
-      poly
-        .map(([px, py], idx) => {
-          const jx = (crypto.randomInt(0, 9) - 4) * 0.14;
-          const jy = (crypto.randomInt(0, 9) - 4) * 0.14;
-          const x = (baseX + (px + jx) * scaleX).toFixed(1);
-          const y = (baseY + (py + jy) * scaleY).toFixed(1);
-          return `${idx === 0 ? 'M' : 'L'} ${x} ${y}`;
+    const dParts = strokes.map((poly) => {
+      const pts = poly.map(([px, py]) => {
+        const jx = (crypto.randomInt(0, 7) - 3) * 0.14;
+        const jy = (crypto.randomInt(0, 7) - 3) * 0.14;
+        return [baseX + (px + jx) * scaleX, baseY + (py + jy) * scaleY] as [number, number];
+      });
+      return pts
+        .map(([x, y], idx) => {
+          if (idx === 0) return `M ${x.toFixed(1)} ${y.toFixed(1)}`;
+          const [prevX, prevY] = pts[idx - 1];
+          const midX = ((prevX + x) / 2 + (crypto.randomInt(0, 7) - 3) * 0.35).toFixed(1);
+          const midY = ((prevY + y) / 2 + (crypto.randomInt(0, 7) - 3) * 0.35).toFixed(1);
+          return `Q ${midX} ${midY} ${x.toFixed(1)} ${y.toFixed(1)}`;
         })
-        .join(' '),
-    );
+        .join(' ');
+    });
 
     glyphPaths.push(
       `<g transform="translate(${cx} ${cy}) rotate(${rotate}) skewX(${skewX}) translate(-${cx} -${cy})"><path d="${dParts.join(' ')}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" opacity="${op}" /></g>`,
     );
   }
 
-  // 5. Curvas de interferencia POR ENCIMA de los caracteres para reducir visibilidad excesiva
+  // 5. Dos trazos sutiles discontinuos por encima para dificultar OCR sin ocultar los caracteres
   const frontLines: string[] = [];
-  for (let i = 0; i < 4; i++) {
-    const x1 = crypto.randomInt(0, 24);
-    const y1 = crypto.randomInt(6, height - 6);
+  for (let i = 0; i < 2; i++) {
+    const x1 = crypto.randomInt(0, 20);
+    const y1 = crypto.randomInt(8, height - 8);
     const cx1 = crypto.randomInt(45, 95);
-    const cy1 = crypto.randomInt(2, height - 2);
+    const cy1 = crypto.randomInt(4, height - 4);
     const cx2 = crypto.randomInt(95, 145);
-    const cy2 = crypto.randomInt(2, height - 2);
-    const x2 = crypto.randomInt(width - 24, width);
-    const y2 = crypto.randomInt(6, height - 6);
+    const cy2 = crypto.randomInt(4, height - 4);
+    const x2 = crypto.randomInt(width - 20, width);
+    const y2 = crypto.randomInt(8, height - 8);
     const color = COLORES_RUIDO_CAPTCHA[crypto.randomInt(0, COLORES_RUIDO_CAPTCHA.length)];
-    const sw = (1.2 + crypto.randomInt(0, 9) / 10).toFixed(1);
-    const op = (0.48 + crypto.randomInt(0, 20) / 100).toFixed(2);
-    const dash = i % 2 === 0 ? '' : ' stroke-dasharray="5,3"';
     frontLines.push(
-      `<path d="M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}" stroke="${color}" stroke-width="${sw}" fill="none" opacity="${op}"${dash} />`,
+      `<path d="M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}" stroke="${color}" stroke-width="1.1" fill="none" opacity="0.38" stroke-dasharray="5,4" />`,
     );
   }
 
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
     `<defs>`,
-    `<linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#D8DEE6"/><stop offset="50%" stop-color="#E2E8F0"/><stop offset="100%" stop-color="#CBD5E1"/></linearGradient>`,
-    `<filter id="warp" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.045 0.09" numOctaves="2" seed="${warpSeed}" result="turb"/><feDisplacementMap in="SourceGraphic" in2="turb" scale="2.6" xChannelSelector="R" yChannelSelector="G"/></filter>`,
+    `<linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#E2E8F0"/><stop offset="50%" stop-color="#EDF2F7"/><stop offset="100%" stop-color="#CBD5E1"/></linearGradient>`,
     `</defs>`,
     `<rect width="${width}" height="${height}" fill="url(#bg)" stroke="#94A3B8" stroke-width="1.5"/>`,
     ...gridLines,
     ...backLines,
     ...noise,
-    `<g filter="url(#warp)">`,
     ...glyphPaths,
-    `</g>`,
     ...frontLines,
     `</svg>`,
   ].join('');

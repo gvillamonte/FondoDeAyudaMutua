@@ -31,7 +31,7 @@ async function bootstrap() {
           styleSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:', 'blob:'],
           fontSrc: ["'self'"],
-          connectSrc: ["'self'", 'http://localhost:3000', 'http://18.191.81.201:3000'],
+          connectSrc: ["'self'", 'http://localhost:3000', 'http://77.112.198.178:3000'],
           objectSrc: ["'none'"],
           frameSrc: ["'self'", 'blob:', 'data:'],
           upgradeInsecureRequests: null,

@@ -77,7 +77,7 @@ const POLITICA_PRIVACIDAD_FALLBACK = {
     'Los datos personales del padrón colegial y su trazabilidad de cambios se conservarán durante la vigencia de la relación colegial y posteriormente por los plazos exigidos por normativa legal, estatutaria y de auditoría aplicable.',
   infoDecisionesAutomatizadas:
     'El tratamiento realizado mediante este portal no adopta decisiones automatizadas basadas en elaboración de perfiles que produzcan efectos jurídicos perjudiciales para el colegiado. Los cambios críticos de filiación o sin acceso al correo previo son revisados por personal autorizado.',
-  canalArcoEmail: 'mesadepartes@cipcusco.org.pe',
+  canalArcoEmail: 'sistemas@cipcusco.org.pe',
   canalArcoPresencial:
     'Mesa de Partes del Consejo Departamental Cusco (trámite gratuito de derechos de Acceso, Rectificación, Cancelación, Oposición y Portabilidad)',
   urlPoliticaPrivacidad: null as string | null,

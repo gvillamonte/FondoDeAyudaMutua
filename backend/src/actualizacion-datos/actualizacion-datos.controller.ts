@@ -8,6 +8,7 @@ import {
   Body,
   UseGuards,
   Req,
+  Header,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
@@ -61,9 +62,12 @@ export class ActualizacionDatosController {
   }
 
   @Get('captcha')
+  @Header('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
+  @Header('Pragma', 'no-cache')
+  @Header('Expires', '0')
   @UseGuards(ThrottlerGuard)
-  @Throttle({ default: { limit: 20, ttl: 60_000 } })
-  @ApiOperation({ summary: 'Generar reto CAPTCHA SVG en servidor (un solo uso)' })
+  @Throttle({ default: { limit: 40, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Generar reto CAPTCHA SVG en servidor (un solo uso, sin caché)' })
   async generarCaptcha(@Req() req: any) {
     return this.service.generarCaptcha(extractClientIp(req));
   }

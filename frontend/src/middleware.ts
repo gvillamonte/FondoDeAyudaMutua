@@ -11,7 +11,7 @@ export function middleware(request: NextRequest) {
     style-src 'self' 'unsafe-inline';
     img-src 'self' data: blob:;
     font-src 'self';
-    connect-src 'self' http://localhost:3001 http://18.191.81.201:3001 ws:;
+    connect-src 'self' http://localhost:3001 http://77.112.198.178:3001 ws:;
     frame-src 'self' blob: data:;
     object-src 'none';
     base-uri 'self';

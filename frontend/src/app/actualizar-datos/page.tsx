@@ -246,6 +246,7 @@ export default function ActualizarDatosPage() {
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);
   const [showTimeoutModal, setShowTimeoutModal] = useState(false);
+  const [reinicioPendiente, setReinicioPendiente] = useState<{ mensaje: string; segundos: number } | null>(null);
   const [resumenExito, setResumenExito] = useState<any | null>(null);
   const [guardando, setGuardando] = useState(false);
   const [errorGuardar, setErrorGuardar] = useState('');
@@ -267,12 +268,25 @@ export default function ActualizarDatosPage() {
     setCargandoCaptcha(true);
     setErrorCaptcha('');
     try {
-      const res = await api.get('/actualizacion-datos/captcha');
-      setCaptchaId(res.data?.captchaId || '');
-      setCaptchaSvg(res.data?.svgDataUri || '');
+      const res = await api.get('/actualizacion-datos/captcha', {
+        params: { _t: Date.now() },
+        headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+      });
+      const id = res.data?.captchaId || '';
+      const svg = res.data?.svgDataUri || '';
+      if (!id || !svg) {
+        throw new Error('Respuesta incompleta de CAPTCHA');
+      }
+      setCaptchaId(id);
+      setCaptchaSvg(svg);
       setCaptchaInput('');
-    } catch {
-      setErrorCaptcha('No se pudo cargar el código de seguridad del servidor. Intente refrescar.');
+    } catch (err: any) {
+      const status = err?.response?.status;
+      if (status === 429) {
+        setErrorCaptcha('Demasiadas recargas del código de seguridad. Espere unos segundos e intente nuevamente.');
+      } else {
+        setErrorCaptcha('No se pudo cargar el código de seguridad del servidor. Haga clic en Refrescar.');
+      }
     } finally {
       setCargandoCaptcha(false);
     }
@@ -346,6 +360,25 @@ export default function ActualizarDatosPage() {
     }, 1000);
     return () => clearInterval(t);
   }, [otpCooldownReenvio]);
+
+  // Cuenta regresiva controlada dentro de /actualizar-datos antes de volver a cargar Paso 1 (CIP + DNI)
+  useEffect(() => {
+    if (!reinicioPendiente) return;
+    if (reinicioPendiente.segundos <= 0) {
+      const msg = reinicioPendiente.mensaje;
+      setReinicioPendiente(null);
+      handleReiniciar(msg, true);
+      return;
+    }
+    const t = setTimeout(() => {
+      setReinicioPendiente((prev) => (prev ? { ...prev, segundos: prev.segundos - 1 } : null));
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [reinicioPendiente]);
+
+  const programarReinicioConEspera = (mensaje: string, segundos = 4) => {
+    setReinicioPendiente({ mensaje, segundos });
+  };
 
   const provincias = useMemo(() => {
     if (!departamento || ubigeos.length === 0) return [];
@@ -541,7 +574,7 @@ export default function ActualizarDatosPage() {
           errData?.codigoError === 'ACCESO_DENEGADO_REINICIAR' ||
           errData?.codigoError === 'BLOQUEO_SEGURIDAD_24H')
       ) {
-        handleReiniciar(msg);
+        programarReinicioConEspera(msg);
         return;
       }
       setErrorEnvioCodigo(msg);
@@ -586,7 +619,7 @@ export default function ActualizarDatosPage() {
       const status = err.response?.status;
       const msg = String(errData?.message || 'No fue posible validar el código ingresado.');
       if (status === 403 && (errData?.codigoError === 'ACCESO_DENEGADO_REINICIAR' || errData?.codigoError === 'OTP_EXPIRADO')) {
-        handleReiniciar(msg);
+        programarReinicioConEspera(msg);
         return;
       }
       setErrorCodigoAuth(msg);
@@ -678,8 +711,8 @@ export default function ActualizarDatosPage() {
           errData?.codigoError === 'SESION_EXPIRADA' ||
           errData?.codigoError === 'SESION_INVALIDA')
       ) {
-        // Regla estricta: fallo en cualquier pregunta -> reiniciar desde Paso 1
-        handleReiniciar(msg);
+        // Regla estricta: fallo en cualquier pregunta -> pausa informativa y reinicio en Paso 1 sin salir del portal
+        programarReinicioConEspera(msg);
         return;
       }
       setErrorPregunta(msg);
@@ -920,7 +953,7 @@ export default function ActualizarDatosPage() {
       const errData = err.response?.data;
       const msg = String(errData?.message || 'Código incorrecto.');
       if (err.response?.status === 403) {
-        handleReiniciar(msg);
+        programarReinicioConEspera(msg);
         return;
       }
       setErrorOtpCambio(msg);
@@ -975,8 +1008,13 @@ export default function ActualizarDatosPage() {
     URL.revokeObjectURL(url);
   };
 
-  const handleReiniciar = (mensajeAlerta?: string) => {
+  const handleReiniciar = (mensajeAlerta?: string, limpiarIdentificacion = false) => {
+    setReinicioPendiente(null);
     setPaso('IDENTIFICACION');
+    if (limpiarIdentificacion) {
+      setCipIngreso('');
+      setDniIngreso('');
+    }
     setSessionToken('');
     setCorreoRegistradoEnmascarado('');
     setErrorEnvioCodigo('');
@@ -1217,20 +1255,30 @@ export default function ActualizarDatosPage() {
                     <div className="p-3.5 border border-slate-300 bg-slate-50 flex flex-col sm:flex-row items-center gap-3">
                       <div className="border border-slate-300 bg-white w-[180px] h-[48px] flex items-center justify-center shrink-0 overflow-hidden">
                         {captchaSvg ? (
-                          <img src={captchaSvg} alt="Código de seguridad del servidor" width={180} height={48} className="select-none" />
+                          <img
+                            key={captchaId || 'captcha-img'}
+                            src={captchaSvg}
+                            alt="Código de seguridad del servidor"
+                            width={180}
+                            height={48}
+                            className="block w-[180px] h-[48px] select-none"
+                            onError={() => setErrorCaptcha('Error al renderizar el código de seguridad. Presione Refrescar.')}
+                          />
                         ) : (
-                          <span className="text-xs text-slate-500 font-mono">
+                          <span className="text-xs text-slate-600 font-mono font-semibold">
                             {cargandoCaptcha ? 'Cargando...' : 'Sin código'}
                           </span>
                         )}
                       </div>
                       <button
                         type="button"
-                        onClick={cargarCaptchaServidor}
-                        disabled={cargandoCaptcha}
-                        className="px-3 py-2 text-xs font-semibold border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 shrink-0"
+                        onClick={() => {
+                          if (!cargandoCaptcha) cargarCaptchaServidor();
+                        }}
+                        aria-busy={cargandoCaptcha}
+                        className="px-3 py-2 text-xs font-bold border border-slate-400 bg-white hover:bg-slate-100 text-slate-800 shrink-0 cursor-pointer"
                       >
-                        Refrescar
+                        {cargandoCaptcha ? 'Cargando...' : 'Refrescar'}
                       </button>
                       <input
                         type="text"
@@ -1984,6 +2032,44 @@ export default function ActualizarDatosPage() {
               <p>El tiempo límite de seguridad ha expirado. Debe iniciar nuevamente desde el Paso 1.</p>
               <button type="button" onClick={() => handleReiniciar()} className="w-full py-2.5 text-white font-bold bg-[#ac0505] hover:bg-[#8f0404] cursor-pointer">
                 Volver al Inicio
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE PAUSA Y REINICIO DENTRO DE /actualizar-datos (NUNCA EXPULSA DEL PORTAL) */}
+      {reinicioPendiente && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-live="assertive"
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-900/65 p-4"
+        >
+          <div className="w-full max-w-md bg-white border border-slate-300 shadow-2xl overflow-hidden">
+            <div className="bg-[#8f0404] px-6 py-4 text-white">
+              <h3 className="text-base font-bold">Validación Reiniciada por Seguridad</h3>
+            </div>
+            <div className="p-6 space-y-4 text-xs sm:text-sm text-slate-700 leading-relaxed">
+              <p className="font-medium text-red-700 bg-red-50 border border-red-200 p-3">
+                {reinicioPendiente.mensaje}
+              </p>
+              <div className="flex items-center justify-center gap-3 py-1">
+                <div
+                  aria-hidden="true"
+                  className="w-5 h-5 rounded-full border-2 border-slate-200 border-t-[#8f0404] animate-spin shrink-0"
+                />
+                <p className="text-xs font-semibold text-slate-700">
+                  Recargando el formulario de CIP y DNI en{' '}
+                  <span className="font-mono font-bold text-[#8f0404]">{reinicioPendiente.segundos}s</span>...
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleReiniciar(reinicioPendiente.mensaje, true)}
+                className="w-full py-2.5 px-4 text-xs sm:text-sm font-bold text-white bg-[#ac0505] hover:bg-[#8f0404] cursor-pointer"
+              >
+                Volver a ingresar CIP y DNI ahora
               </button>
             </div>
           </div>

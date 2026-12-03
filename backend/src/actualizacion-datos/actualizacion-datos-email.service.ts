@@ -906,7 +906,9 @@ export class ActualizacionDatosEmailService {
     const safeNombres = escapeHtml(params.nombres);
     const safeCip = escapeHtml(params.cip);
     const safeOtp = escapeHtml(params.codigoOtp);
-    const safeArco = escapeHtml(params.canalArcoEmail || 'mesadepartes@cipcusco.org.pe');
+    const soporteHtml =
+      '<a href="mailto:sistemas@cipcusco.org.pe" style="color:#8f0404;font-weight:700;">sistemas@cipcusco.org.pe</a> / <a href="mailto:asistsistemas@cipcusco.org.pe" style="color:#8f0404;font-weight:700;">asistsistemas@cipcusco.org.pe</a> o al WhatsApp <a href="https://wa.me/51989142651" style="color:#15803D;font-weight:700;">+51 989 142 651</a>';
+    const soporteTexto = 'sistemas@cipcusco.org.pe / asistsistemas@cipcusco.org.pe o al WhatsApp +51 989 142 651';
 
     const subject = `Código de Verificación (${params.codigoOtp}) - Actualización de Datos CIP ${params.cip}`.replace(/[\r\n]+/g, ' ');
     const html = `
@@ -923,13 +925,13 @@ export class ActualizacionDatosEmailService {
     <tr>
       <td style="padding:24px;font-size:14px;line-height:1.6;">
         <p style="margin:0 0 12px;">Estimado(a) Ing. <strong>${safeNombres}</strong> (CIP: <strong>${safeCip}</strong>),</p>
-        <p style="margin:0 0 16px;">Para autorizar la modificación de sus datos de contacto en el padrón institucional, ingrese el siguiente código de verificación de un solo uso:</p>
+        <p style="margin:0 0 16px;">Para continuar con la actualización de sus datos en el padrón institucional, ingrese el siguiente código de verificación de un solo uso:</p>
         <div style="text-align:center;margin:20px 0;padding:16px;background:#FEF2F2;border:2px dashed #8f0404;">
           <span style="font-family:monospace;font-size:30px;font-weight:900;letter-spacing:8px;color:#8f0404;">${safeOtp}</span>
         </div>
         <p style="margin:0 0 12px;font-size:12px;color:#475569;">Este código expira en <strong>${params.expiraMinutos} minutos</strong> y admite un máximo de 3 intentos.</p>
         <div style="background:#FFFBEB;border-left:4px solid #D97706;padding:12px;font-size:12px;color:#78350F;">
-          <strong>¿No solicitó este cambio?</strong> No comparta este código con nadie y comuníquese de inmediato con el CIP CD Cusco (${safeArco}).
+          <strong>¿No solicitó este código?</strong> No lo comparta con nadie y comuníquese de inmediato con el CIP CD Cusco a ${soporteHtml}.
         </div>
       </td>
     </tr>
@@ -942,7 +944,7 @@ export class ActualizacionDatosEmailService {
       to: params.destino,
       subject,
       html,
-      text: `Estimado(a) Ing. ${params.nombres} (CIP ${params.cip}), su código de verificación OTP es: ${params.codigoOtp}. Expira en ${params.expiraMinutos} minutos. Si no solicitó este cambio, comuníquese con ${params.canalArcoEmail || 'mesadepartes@cipcusco.org.pe'}.`,
+      text: `Estimado(a) Ing. ${params.nombres} (CIP ${params.cip}), su código de verificación OTP es: ${params.codigoOtp}. Expira en ${params.expiraMinutos} minutos. Si no solicitó este código, comuníquese con ${soporteTexto}.`,
     };
 
     if (this.transporter) {
@@ -990,7 +992,9 @@ export class ActualizacionDatosEmailService {
     const safeCelularNuevo = escapeHtml(params.celularNuevo || 'Sin cambio');
     const safeMotivo = escapeHtml(params.motivo);
     const safeId = escapeHtml(params.idOperacion);
-    const safeArco = escapeHtml(params.canalArcoEmail || 'mesadepartes@cipcusco.org.pe');
+    const soporteHtml =
+      '<a href="mailto:sistemas@cipcusco.org.pe" style="color:#8f0404;font-weight:700;">sistemas@cipcusco.org.pe</a> / <a href="mailto:asistsistemas@cipcusco.org.pe" style="color:#8f0404;font-weight:700;">asistsistemas@cipcusco.org.pe</a> o al WhatsApp <a href="https://wa.me/51989142651" style="color:#15803D;font-weight:700;">+51 989 142 651</a>';
+    const soporteTexto = 'sistemas@cipcusco.org.pe / asistsistemas@cipcusco.org.pe o al WhatsApp +51 989 142 651';
     const fechaStr = escapeHtml(
       new Date(params.fechaRegistro).toLocaleString('es-PE', { timeZone: 'America/Lima' }),
     );
@@ -1016,7 +1020,7 @@ export class ActualizacionDatosEmailService {
           <p style="margin:0 0 6px;"><strong>Nuevo celular consignado:</strong> ${safeCelularNuevo}</p>
           <p style="margin:0;"><strong>Código de operación:</strong> <span style="font-family:monospace;">${safeId}</span></p>
         </div>
-        <p style="color:#991B1B;font-weight:600;">Si usted NO realizó ni autorizó esta operación, comuníquese de inmediato con el Consejo Departamental Cusco al correo ${safeArco} o en Mesa de Partes (derechos de Rectificación/Oposición - Ley N.º 29733).</p>
+        <p style="color:#991B1B;font-weight:600;">Si usted NO realizó ni autorizó esta operación, comuníquese de inmediato con el Consejo Departamental Cusco a ${soporteHtml}.</p>
       </td>
     </tr>
   </table>
@@ -1028,7 +1032,7 @@ export class ActualizacionDatosEmailService {
       to: params.correoAnterior,
       subject,
       html,
-      text: `ALERTA DE SEGURIDAD CIP CD CUSCO: El ${fechaStr} se registró (${params.motivo}) para CIP ${params.cip}. Nuevo correo: ${params.correoNuevo || '-'}. Si usted no autorizó esto, escriba de inmediato a ${params.canalArcoEmail || 'mesadepartes@cipcusco.org.pe'}.`,
+      text: `ALERTA DE SEGURIDAD CIP CD CUSCO: El ${fechaStr} se registró (${params.motivo}) para CIP ${params.cip}. Nuevo correo: ${params.correoNuevo || '-'}. Si usted no autorizó esto, comuníquese de inmediato a ${soporteTexto}.`,
     };
 
     if (this.transporter) {
@@ -1066,7 +1070,8 @@ export class ActualizacionDatosEmailService {
     const safeMotivo = escapeHtml(params.motivo);
     const safeObs = escapeHtml(params.observacion || '');
     const safeId = escapeHtml(params.idOperacion);
-    const safeArco = escapeHtml(params.canalArcoEmail || 'mesadepartes@cipcusco.org.pe');
+    const soporteHtml =
+      '<a href="mailto:sistemas@cipcusco.org.pe" style="color:#8f0404;font-weight:700;">sistemas@cipcusco.org.pe</a> / <a href="mailto:asistsistemas@cipcusco.org.pe" style="color:#8f0404;font-weight:700;">asistsistemas@cipcusco.org.pe</a> o al WhatsApp <a href="https://wa.me/51989142651" style="color:#15803D;font-weight:700;">+51 989 142 651</a>';
 
     const tituloEstado =
       params.estado === 'APROBADA'
@@ -1111,7 +1116,7 @@ export class ActualizacionDatosEmailService {
           ${safeObs ? `<p style="margin:0 0 6px;"><strong>Observación administrativa:</strong> ${safeObs}</p>` : ''}
           <p style="margin:0;"><strong>Código de operación:</strong> <span style="font-family:monospace;">${safeId}</span></p>
         </div>
-        <p style="font-size:12px;color:#64748B;">Para consultas o ejercicio gratuito de sus derechos ARCO (Ley N.º 29733), escríbanos a <strong>${safeArco}</strong>.</p>
+        <p style="font-size:12px;color:#64748B;">Para consultas o soporte técnico, comuníquese a ${soporteHtml}.</p>
       </td>
     </tr>
   </table>

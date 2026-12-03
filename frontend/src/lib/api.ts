@@ -52,8 +52,21 @@ api.interceptors.response.use(
     }
 
     const originalRequest = error.config;
+    const reqUrl = String(originalRequest?.url || '');
+    const isPublicPortalRequest =
+      reqUrl.includes('/actualizacion-datos/auth/') ||
+      reqUrl.includes('/actualizacion-datos/captcha') ||
+      reqUrl.includes('/actualizacion-datos/politica-privacidad') ||
+      reqUrl.includes('/actualizacion-datos/catalogos') ||
+      reqUrl.includes('/actualizacion-datos/solicitar-actualizacion') ||
+      reqUrl.includes('/actualizacion-datos/confirmar-otp') ||
+      reqUrl.includes('/actualizacion-datos/reenviar-otp');
+    const isPublicPortalPage =
+      typeof window !== 'undefined' &&
+      (window.location.pathname.startsWith('/actualizar-datos') ||
+        window.location.pathname.startsWith('/recuperar-password'));
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    if (error.response?.status === 401 && !originalRequest._retry && !isPublicPortalRequest && !isPublicPortalPage) {
       if (typeof window === 'undefined') return Promise.reject(error);
 
       const refreshToken = localStorage.getItem('refreshToken');

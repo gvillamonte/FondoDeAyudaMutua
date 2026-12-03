@@ -64,7 +64,8 @@ api.interceptors.response.use(
     const isPublicPortalPage =
       typeof window !== 'undefined' &&
       (window.location.pathname.startsWith('/actualizar-datos') ||
-        window.location.pathname.startsWith('/recuperar-password'));
+        window.location.pathname.startsWith('/recuperar-password') ||
+        window.location.pathname.startsWith('/login'));
 
     if (error.response?.status === 401 && !originalRequest._retry && !isPublicPortalRequest && !isPublicPortalPage) {
       if (typeof window === 'undefined') return Promise.reject(error);
@@ -74,7 +75,7 @@ api.interceptors.response.use(
         localStorage.removeItem('accessToken');
         localStorage.removeItem('refreshToken');
         localStorage.removeItem('user');
-        window.location.href = '/';
+        window.location.href = '/login';
         return Promise.reject(error);
       }
 
@@ -112,7 +113,7 @@ api.interceptors.response.use(
         localStorage.removeItem('accessToken');
         localStorage.removeItem('refreshToken');
         localStorage.removeItem('user');
-        window.location.href = '/';
+        window.location.href = '/login';
         return Promise.reject(refreshError);
       } finally {
         isRefreshing = false;

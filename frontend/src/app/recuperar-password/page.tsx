@@ -132,7 +132,7 @@ function RecuperarPasswordContent() {
               </div>
               <div className="pt-2">
                 <Link
-                  href="/"
+                  href="/login"
                   className="inline-block w-full py-2.5 px-4 bg-[#8f0404] hover:bg-[#730202] text-white text-sm font-semibold rounded-lg transition-colors text-center shadow-sm"
                 >
                   Volver al Inicio de Sesión
@@ -153,7 +153,7 @@ function RecuperarPasswordContent() {
               <div className="pt-3">
                 <button
                   type="button"
-                  onClick={() => router.push('/')}
+                  onClick={() => router.push('/login')}
                   className="w-full py-2.5 px-4 bg-[#8f0404] hover:bg-[#730202] text-white text-sm font-bold rounded-lg transition-colors shadow-sm"
                 >
                   Iniciar Sesión Ahora

@@ -56,7 +56,7 @@ export default function Header({
       localStorage.removeItem('accessToken');
       localStorage.removeItem('refreshToken');
       localStorage.removeItem('user');
-      router.push('/');
+      router.push('/login');
     }
   };
 
@@ -110,17 +110,18 @@ export default function Header({
         {user && (
           <>
             <div className="text-right hidden sm:block">
-              <p className="text-sm font-semibold truncate max-w-[180px]">{user.nombreCompleto}</p>
+              <p className="text-sm font-semibold truncate max-w-[180px]">{user.nombreCompleto || 'Usuario'}</p>
               <p className="text-xs text-rose-200 font-medium">{getRolLabel(user.rol)}</p>
             </div>
             <div className="w-8 h-8 bg-primary-dark border border-white/20 rounded-full flex items-center justify-center flex-shrink-0 text-white">
               <span className="text-xs font-bold">
-                {user.nombreCompleto
+                {(user.nombreCompleto || 'U')
                   .split(' ')
-                  .map((n) => n[0])
+                  .filter(Boolean)
+                  .map((n) => n[0] || '')
                   .join('')
                   .slice(0, 2)
-                  .toUpperCase()}
+                  .toUpperCase() || 'U'}
               </span>
             </div>
             <button

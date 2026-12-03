@@ -66,8 +66,8 @@ async function bootstrap() {
   app.enableCors({
     origin: corsOrigins.length ? corsOrigins : 'http://localhost:3000',
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Cache-Control', 'Pragma'],
   });
 
   const config = new DocumentBuilder()

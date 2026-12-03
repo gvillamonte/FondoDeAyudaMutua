@@ -270,7 +270,6 @@ export default function ActualizarDatosPage() {
     try {
       const res = await api.get('/actualizacion-datos/captcha', {
         params: { _t: Date.now() },
-        headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
       });
       const id = res.data?.captchaId || '';
       const svg = res.data?.svgDataUri || '';

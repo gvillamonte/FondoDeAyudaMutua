@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 
-const OG_IMAGE_URL = 'https://actualizaciondedatos.cipcusco.org.pe/og-actualizacion-datos.png';
+const OG_IMAGE_URL = 'https://actualizaciondedatos.cipcusco.org.pe/escudo-og.jpg';
 
 export const metadata: Metadata = {
   title: 'Colegio de Ingenieros del Perú - Consejo Departamental Cusco',
@@ -16,15 +16,15 @@ export const metadata: Metadata = {
       {
         url: OG_IMAGE_URL,
         secureUrl: OG_IMAGE_URL,
-        width: 1200,
-        height: 630,
-        alt: 'Portal de Actualización de Datos - Colegio de Ingenieros del Perú - Consejo Departamental Cusco',
-        type: 'image/png',
+        width: 600,
+        height: 600,
+        alt: 'Escudo - Colegio de Ingenieros del Perú - Consejo Departamental Cusco',
+        type: 'image/jpeg',
       },
     ],
   },
   twitter: {
-    card: 'summary_large_image',
+    card: 'summary',
     title: 'Colegio de Ingenieros del Perú - Consejo Departamental Cusco',
     description: 'Portal de Actualización de Datos del Colegiado - Consejo Departamental Cusco',
     images: [OG_IMAGE_URL],

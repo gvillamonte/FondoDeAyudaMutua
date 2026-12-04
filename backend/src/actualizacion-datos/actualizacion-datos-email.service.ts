@@ -100,8 +100,8 @@ export const CONFIG_EMAIL_DEFAULT: ActualizacionEmailConfig = {
     'Colegio de Ingenieros del Perú - Consejo Departamental Cusco\nEste mensaje ha sido generado automáticamente, por favor no responda a esta dirección de correo.',
   logoTipo: 'default',
   logoBase64: null,
-  logoMime: 'image/jpeg',
-  logoFilename: 'logo-cip.jpeg',
+  logoMime: 'image/png',
+  logoFilename: 'logo-cip.png',
   logoUrl: null,
   logoAncho: 180,
   logoAlto: 75,
@@ -292,19 +292,22 @@ export class ActualizacionDatosEmailService {
       }
     }
 
-    const posiblesRutas = [
-      path.join(process.cwd(), 'assets', 'logo-cip.jpeg'),
-      path.join(process.cwd(), '..', 'frontend', 'public', 'logo-cip.jpeg'),
-      path.join(__dirname, '..', '..', 'assets', 'logo-cip.jpeg'),
+    const posiblesRutas: Array<{ ruta: string; filename: string; mime: string }> = [
+      { ruta: path.join(process.cwd(), 'assets', 'logo-cip.png'), filename: 'logo-cip.png', mime: 'image/png' },
+      { ruta: path.join(process.cwd(), '..', 'frontend', 'public', 'logo-cip.png'), filename: 'logo-cip.png', mime: 'image/png' },
+      { ruta: path.join(__dirname, '..', '..', 'assets', 'logo-cip.png'), filename: 'logo-cip.png', mime: 'image/png' },
+      { ruta: path.join(process.cwd(), 'assets', 'logo-cip.jpeg'), filename: 'logo-cip.jpeg', mime: 'image/jpeg' },
+      { ruta: path.join(process.cwd(), '..', 'frontend', 'public', 'logo-cip.jpeg'), filename: 'logo-cip.jpeg', mime: 'image/jpeg' },
+      { ruta: path.join(__dirname, '..', '..', 'assets', 'logo-cip.jpeg'), filename: 'logo-cip.jpeg', mime: 'image/jpeg' },
     ];
 
-    for (const ruta of posiblesRutas) {
+    for (const item of posiblesRutas) {
       try {
-        if (fs.existsSync(ruta)) {
+        if (fs.existsSync(item.ruta)) {
           return {
-            buffer: fs.readFileSync(ruta),
-            filename: 'Logo.jpeg',
-            mime: 'image/jpeg',
+            buffer: fs.readFileSync(item.ruta),
+            filename: item.filename,
+            mime: item.mime,
           };
         }
       } catch {}

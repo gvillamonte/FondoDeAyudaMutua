@@ -1204,15 +1204,17 @@ export default function ActualizarDatosPage() {
         <aside className="w-full lg:w-5/12 bg-gradient-to-b from-[#8f0404] via-[#ac0505] to-[#730202] text-white p-6 sm:p-8 lg:p-10 flex flex-col justify-between shadow-2xl z-20 border-r border-black/20 shrink-0">
           <div className="flex flex-col space-y-6">
             <div className="flex flex-col gap-3">
-              <div className="relative h-14 sm:h-16 w-52 sm:w-64 shrink-0">
-                <Image
-                  src="/logo-cip-white.png"
-                  alt="Colegio de Ingenieros del Perú - Consejo Departamental Cusco"
-                  fill
-                  sizes="(max-width: 640px) 208px, 256px"
-                  className="object-contain object-left"
-                  priority
-                />
+              <div className="inline-flex items-center bg-white px-4 py-2.5 rounded-lg shadow-sm border border-white/30 w-fit">
+                <div className="relative h-12 sm:h-14 w-48 sm:w-60 shrink-0">
+                  <Image
+                    src="/logo-cip.png"
+                    alt="Colegio de Ingenieros del Perú - Consejo Departamental Cusco"
+                    fill
+                    sizes="(max-width: 640px) 192px, 240px"
+                    className="object-contain object-left"
+                    priority
+                  />
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[11px] font-black tracking-widest uppercase text-white bg-black/30 px-2.5 py-0.5 border border-white/20">
@@ -1264,7 +1266,14 @@ export default function ActualizarDatosPage() {
           <div className="flex items-center gap-4">
             {paso === 'FORM' && (
               <div className="relative h-10 w-36 sm:w-44 shrink-0 hidden sm:block">
-                <Image src="/logo-cip.png" alt="CIP Cusco" fill sizes="176px" className="object-contain object-left" priority />
+                <Image
+                  src="/logo-cip.png"
+                  alt="Colegio de Ingenieros del Perú - Consejo Departamental Cusco"
+                  fill
+                  sizes="176px"
+                  className="object-contain object-left"
+                  priority
+                />
               </div>
             )}
             <div>

@@ -15,19 +15,20 @@ export const metadata: Metadata = {
     type: 'website',
     images: [
       {
-        url: 'https://actualizaciondedatos.cipcusco.org.pe/og-actualizacion-datos.png',
-        width: 1200,
-        height: 630,
+        url: 'https://actualizaciondedatos.cipcusco.org.pe/escudo-og.jpg',
+        secureUrl: 'https://actualizaciondedatos.cipcusco.org.pe/escudo-og.jpg',
+        width: 600,
+        height: 600,
         alt: 'Colegio de Ingenieros del Perú - Consejo Departamental Cusco',
-        type: 'image/png',
+        type: 'image/jpeg',
       },
     ],
   },
   twitter: {
-    card: 'summary_large_image',
+    card: 'summary',
     title: 'Colegio de Ingenieros del Perú - Consejo Departamental Cusco',
     description: 'Portal de Actualización de Datos del Colegiado - Consejo Departamental Cusco',
-    images: ['https://actualizaciondedatos.cipcusco.org.pe/og-actualizacion-datos.png'],
+    images: ['https://actualizaciondedatos.cipcusco.org.pe/escudo-og.jpg'],
   },
   icons: {
     icon: [

@@ -41,7 +41,7 @@ export const config = {
      * Aplica a todas las rutas excepto archivos estáticos internos
      */
     {
-      source: '/((?!api|_next/static|_next/image|favicon.ico|favicon.png).*)',
+      source: '/((?!api|_next/static|_next/image|favicon.ico|favicon.png|og-actualizacion-datos.png|logo-cip.png|logo-cip-white.png).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException, BadRequestException, ConflictExc
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { FamService } from '../fam/fam.service';
+import { parseUserId, parseUserIdList } from '../common/utils/user-id.util';
 import { CrearFamSolicitudDto, ActualizarFamSolicitudDto, CrearRegistroFamDto, RegularizarSaldoDto, RegistrarCartaPoderDto } from './dto/fam-solicitud.dto';
 
 const CAMPOS_DOCUMENTO = [
@@ -1271,12 +1272,13 @@ export class FamBeneficiosService {
 
     // Si es Supervisor o Jefatura FAM, filtrar solo solicitudes de su equipo supervisado + propias
     if (userRol === 'SUPERVISOR_FAM' || userRol === 'JEFE_FAM') {
-      if (userId && this.prisma.databaseAvailable) {
+      const numericSupervisorId = parseUserId(userId);
+      if (numericSupervisorId !== null && this.prisma.databaseAvailable) {
         const supervisados = await this.prisma.usuario.findMany({
-          where: { supervisorId: userId },
+          where: { supervisorId: numericSupervisorId },
           select: { id: true },
         });
-        const equipoIds = [userId, ...supervisados.map((s) => s.id)];
+        const equipoIds = [String(numericSupervisorId), ...supervisados.map((s) => String(s.id))];
         where.registradoPor = { in: equipoIds };
       }
     }
@@ -1728,12 +1730,14 @@ export class FamBeneficiosService {
       covidMontoTotal += covidExpedientes.reduce((sum, e) => sum + Number(e.monto), 0);
     } catch { }
 
-    // Verificar si el expediente actual cuenta con Orden de Pago, Memorando y Carta de Remisión para considerarse finalizado/pagado
+    // Verificar si el expediente actual cuenta con Orden de Pago, Memorando y Carta de Remisión o depósito para considerarse finalizado/pagado
     const tieneOrdenPagoSol = Boolean(solicitud.ordenPago) || Boolean((solicitud as any).vinculos?.some((v: any) => v.ordenPago) || (solicitud as any).beneficiarios?.some((b: any) => b.ordenPago));
     const tieneMemorandoSol = Boolean(solicitud.memorando);
     const tieneCartaSol = Boolean(solicitud.cartaRemision);
+    const tieneDepositoPagado = Boolean((solicitud as any).depositos?.some((d: any) => Number(d.monto) > 0 && (d.fechaPago || d.estado === 'PAGADO')));
     const procesoFinalizadoSol =
       solicitud.estado === 'PAGADA' ||
+      tieneDepositoPagado ||
       Boolean(solicitud.documentacionCompleta && solicitud.estado !== 'RECHAZADA') ||
       (tieneOrdenPagoSol && tieneMemorandoSol && tieneCartaSol);
 
@@ -2074,7 +2078,7 @@ export class FamBeneficiosService {
 
   private normalizarActividad(log: any, nombresUsuarios: Map<string, string>) {
     const cambios = this.parseCambios(log);
-    const usuario = nombresUsuarios.get(log.userId) || 'Sistema';
+    const usuario = nombresUsuarios.get(String(log.userId ?? '')) || 'Sistema';
     const base = {
       id: log.id,
       fecha: log.createdAt?.toISOString?.() || null,
@@ -2216,7 +2220,10 @@ export class FamBeneficiosService {
       take: 200,
     });
 
-    const userIds = Array.from(new Set(logs.map((l) => l.userId).filter(Boolean)));
+    const userIds = parseUserIdList([
+      ...logs.map((l) => l.userId),
+      ...(solicitud.registradoPor ? [solicitud.registradoPor] : []),
+    ]);
     const usuarios = userIds.length
       ? await this.prisma.usuario.findMany({
         where: { id: { in: userIds } },
@@ -2224,7 +2231,7 @@ export class FamBeneficiosService {
       })
       : [];
     const nombresUsuarios = new Map(
-      usuarios.map((u) => [u.id, u.nombreCompleto || u.username]),
+      usuarios.map((u) => [String(u.id), u.nombreCompleto || u.username]),
     );
 
     const fechaCarga = new Map<string, string>();
@@ -2492,7 +2499,7 @@ export class FamBeneficiosService {
 
     for (const log of logsOrdenados) {
       const cambios = this.parseCambios(log);
-      const userName = nombresUsuarios.get(log.userId) || log.userId || 'Sistema';
+      const userName = nombresUsuarios.get(String(log.userId ?? '')) || String(log.userId || 'Sistema');
 
       if (log.action === 'CREATE' && (log.entity === 'fam_registro' || log.entity === 'fam_solicitudes_beneficio')) {
         const est = cambios?.registro?.new?.estado || cambios?.estado?.new || solicitud.estado || 'PENDIENTE';
@@ -2506,7 +2513,7 @@ export class FamBeneficiosService {
             hour: '2-digit', minute: '2-digit', second: '2-digit',
           }),
           usuarioResponsable: userName,
-          usuarioId: log.userId,
+          usuarioId: String(log.userId ?? 'Sistema'),
           observaciones: solicitud.observaciones || cambios?.registro?.new?.documentacionObservacion || 'Registro inicial del expediente',
           documentosAsociados: mapaDocumentosPorEtapa['registro'] || [],
           accion: 'CREACION',
@@ -2527,7 +2534,7 @@ export class FamBeneficiosService {
             hour: '2-digit', minute: '2-digit', second: '2-digit',
           }),
           usuarioResponsable: userName,
-          usuarioId: log.userId,
+          usuarioId: String(log.userId ?? 'Sistema'),
           observaciones: obs,
           documentosAsociados: mapaDocumentosPorEtapa[etapaClave] || [],
           accion: 'CAMBIO_ESTADO',
@@ -2543,7 +2550,7 @@ export class FamBeneficiosService {
             hour: '2-digit', minute: '2-digit', second: '2-digit',
           }),
           usuarioResponsable: userName,
-          usuarioId: log.userId,
+          usuarioId: String(log.userId ?? 'Sistema'),
           observaciones: cambios.pago.observaciones || 'Desembolso liquidado con depósitos bancarios',
           documentosAsociados: mapaDocumentosPorEtapa['pagado'] || [],
           accion: 'PAGO',
@@ -2561,7 +2568,7 @@ export class FamBeneficiosService {
             hour: '2-digit', minute: '2-digit', second: '2-digit',
           }),
           usuarioResponsable: userName,
-          usuarioId: log.userId,
+          usuarioId: String(log.userId ?? 'Sistema'),
           observaciones: cambios.registro.new.observaciones || cambios.observaciones || null,
           documentosAsociados: mapaDocumentosPorEtapa[etapaClave] || [],
           accion: 'CAMBIO_ESTADO',

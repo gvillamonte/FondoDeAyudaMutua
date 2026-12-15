@@ -178,8 +178,9 @@ npm run lint                   # Linting con ESLint
 cd frontend
 npm install                    # Instalar dependencias
 npm run dev                    # Servidor en desarrollo (puerto 3000)
-npm run build                  # Build de producción
+npm run typecheck              # Verificación TypeScript (NUNCA usar build en local: corrompe CSS en dev)
 npm run lint                   # Linting con ESLint + TypeScript
+npm run build                  # Solo para CI/CD o despliegue a servidor remoto
 ```
 
 ### SQL Migrations

@@ -114,7 +114,7 @@ describe('Pruebas de Trazabilidad, Transiciones y Panel de Alertas (Regresión R
           action: 'CREATE',
           entity: 'fam_solicitudes_beneficio',
           entityId: expId,
-          userId: 'usr-admin-1',
+          userId: 10,
           createdAt: new Date('2026-11-10T10:00:00.123Z'),
           changes: {
             estado: { old: null, new: 'PENDIENTE' },
@@ -125,7 +125,7 @@ describe('Pruebas de Trazabilidad, Transiciones y Panel de Alertas (Regresión R
           action: 'UPDATE_ESTADO',
           entity: 'fam_solicitudes_beneficio',
           entityId: expId,
-          userId: 'usr-operador-2',
+          userId: 11,
           createdAt: new Date('2026-11-12T15:30:45.678Z'),
           changes: {
             transicion: {
@@ -134,7 +134,7 @@ describe('Pruebas de Trazabilidad, Transiciones y Panel de Alertas (Regresión R
                 estado: 'EN_REVISION',
                 estadoNuevo: 'EN_REVISION',
                 marcaTiempoExacta: '2026-11-12T15:30:45.678Z',
-                usuarioId: 'usr-operador-2',
+                usuarioId: '11',
                 observaciones: 'Expediente revisado por mesa de partes, derivado a asesoría legal.',
               },
             },
@@ -146,8 +146,8 @@ describe('Pruebas de Trazabilidad, Transiciones y Panel de Alertas (Regresión R
 
       // Mock de usuarios para resolver los nombres
       prismaMock.usuario.findMany.mockResolvedValue([
-        { id: 'usr-admin-1', nombreCompleto: 'Ing. Carlos Mendoza', username: 'cmendoza' },
-        { id: 'usr-operador-2', nombreCompleto: 'Lic. Ana Quispe', username: 'aquispe' },
+        { id: 10, nombreCompleto: 'Ing. Carlos Mendoza', username: 'cmendoza' },
+        { id: 11, nombreCompleto: 'Lic. Ana Quispe', username: 'aquispe' },
       ]);
 
       const historial = await famBeneficiosService.obtenerHistorial(expId);

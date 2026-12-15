@@ -81,6 +81,32 @@ export class UsuariosController {
     return this.usuariosService.changePassword(id, dto, currentUserId, ip, ua);
   }
 
+  @Post(':id/reset-password')
+  @Roles('ADMINISTRADOR', 'SUPER_ADMINISTRADOR')
+  @ApiOperation({ summary: 'Restablecer contraseña a 123456 con cambio obligatorio al iniciar sesión' })
+  async resetPassword(
+    @Param('id') id: string,
+    @Request() req: any,
+  ) {
+    const currentUserId = req.user?.sub;
+    const ip = req.ip || req.connection?.remoteAddress;
+    const ua = req.headers?.['user-agent'];
+    return this.usuariosService.resetPasswordToDefault(id, currentUserId, ip, ua);
+  }
+
+  @Patch(':id/reset-password')
+  @Roles('ADMINISTRADOR', 'SUPER_ADMINISTRADOR')
+  @ApiOperation({ summary: 'Restablecer contraseña a 123456 con cambio obligatorio al iniciar sesión (PATCH)' })
+  async resetPasswordPatch(
+    @Param('id') id: string,
+    @Request() req: any,
+  ) {
+    const currentUserId = req.user?.sub;
+    const ip = req.ip || req.connection?.remoteAddress;
+    const ua = req.headers?.['user-agent'];
+    return this.usuariosService.resetPasswordToDefault(id, currentUserId, ip, ua);
+  }
+
   @Patch(':id/estado')
   @Roles('ADMINISTRADOR', 'SUPER_ADMINISTRADOR')
   @ApiOperation({ summary: 'Activar o desactivar un usuario' })

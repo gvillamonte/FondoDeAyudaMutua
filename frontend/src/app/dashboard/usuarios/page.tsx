@@ -33,15 +33,20 @@ const getAreaFromRol = (rolId: string, desc?: string | null): { area: string; la
 export default function UsuariosPage() {
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   // Datos
   const [usuarios, setUsuarios] = useState<UsuarioAdmin[]>([]);
   const [roles, setRoles] = useState<Rol[]>([]);
+  const [sedes, setSedes] = useState<
+    { id: number; codigo: string; nombre: string; almacenNombre?: string | null }[]
+  >([]);
 
   // Filtros de usuarios
   const [searchTerm, setSearchTerm] = useState('');
   const [filtroRol, setFiltroRol] = useState('');
+  const [filtroLocalId, setFiltroLocalId] = useState('');
   const [filtroEstado, setFiltroEstado] = useState('');
   const [page, setPage] = useState(1);
   const [totalUsuarios, setTotalUsuarios] = useState(0);
@@ -61,6 +66,7 @@ export default function UsuariosPage() {
   const [formUsername, setFormUsername] = useState('');
   const [formEmail, setFormEmail] = useState('');
   const [formRol, setFormRol] = useState('');
+  const [formLocalId, setFormLocalId] = useState('');
   const [formActivo, setFormActivo] = useState(true);
   const [formPassword, setFormPassword] = useState('');
   const [formConfirmPassword, setFormConfirmPassword] = useState('');
@@ -116,39 +122,88 @@ export default function UsuariosPage() {
     }, 5000);
   };
 
-  const fetchRoles = async () => {
+  const fetchRoles = async (signal?: AbortSignal) => {
     try {
-      const resRoles = await api.get('/roles');
-      setRoles(resRoles.data);
+      const resRoles = await api.get('/roles', { signal });
+      const data = Array.isArray(resRoles.data)
+        ? resRoles.data
+        : Array.isArray(resRoles.data?.data)
+          ? resRoles.data.data
+          : [];
+      setRoles(data);
     } catch (err: any) {
+      if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
       console.error('Error cargando roles:', err);
     }
   };
 
+  const fetchSedes = async (signal?: AbortSignal) => {
+    try {
+      const res = await api.get('/locales', {
+        params: { estado: 'ACTIVO', page: 1, limit: 100 },
+        signal,
+      });
+      const items = res.data?.data?.items;
+      setSedes(Array.isArray(items) ? items : []);
+    } catch (err: any) {
+      if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
+      console.error('Error cargando sedes/locales:', err);
+    }
+  };
+
   useEffect(() => {
-    fetchRoles();
+    const controller = new AbortController();
+    void fetchRoles(controller.signal);
+    void fetchSedes(controller.signal);
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
-    fetchUsuarios();
-  }, [page, searchTerm, filtroRol, filtroEstado]);
+    const controller = new AbortController();
+    void fetchUsuarios(controller.signal);
+    return () => controller.abort();
+  }, [page, searchTerm, filtroRol, filtroLocalId, filtroEstado]);
 
-  const fetchUsuarios = async () => {
+  const fetchUsuarios = async (signal?: AbortSignal) => {
     setLoading(true);
+    setLoadError(null);
     try {
       const params: any = { page, limit };
       if (searchTerm.trim()) params.search = searchTerm.trim();
       if (filtroRol) params.rol = filtroRol;
+      if (filtroLocalId) params.localId = filtroLocalId;
       if (filtroEstado) params.activo = filtroEstado;
 
-      const res = await api.get('/usuarios', { params });
-      setUsuarios(res.data.data || []);
-      setTotalUsuarios(res.data.meta?.total || 0);
-      setTotalPages(res.data.meta?.totalPages || 1);
+      const res = await api.get('/usuarios', { params, signal });
+      const lista = Array.isArray(res.data?.data)
+        ? res.data.data
+        : Array.isArray(res.data)
+          ? res.data
+          : [];
+      setUsuarios(lista);
+      setTotalUsuarios(Number(res.data?.meta?.total ?? lista.length) || 0);
+      setTotalPages(Number(res.data?.meta?.totalPages ?? 1) || 1);
+      setLoadError(null);
     } catch (err: any) {
-      showToast(err.response?.data?.message || 'Error al obtener lista de usuarios', true);
+      if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
+      const status = err?.response?.status;
+      const apiMsg = err?.response?.data?.message;
+      let mensaje = Array.isArray(apiMsg) ? apiMsg.join('. ') : apiMsg;
+      if (!mensaje) {
+        if (status === 403) {
+          mensaje = 'No cuenta con permisos de Administrador para consultar la lista de usuarios.';
+        } else if (!err?.response || status >= 500) {
+          mensaje = 'No se pudo conectar con el servidor backend para cargar los usuarios. Verifique que el servicio esté activo e intente nuevamente.';
+        } else {
+          mensaje = 'Error al obtener lista de usuarios';
+        }
+      }
+      setLoadError(mensaje);
+      showToast(mensaje, true);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
   };
 
@@ -160,6 +215,7 @@ export default function UsuariosPage() {
       setFormUsername(user.username);
       setFormEmail(user.email);
       setFormRol(user.rol);
+      setFormLocalId(user.localId ? String(user.localId) : '');
       setFormActivo(user.activo);
       setFormPassword('');
       setFormConfirmPassword('');
@@ -168,7 +224,8 @@ export default function UsuariosPage() {
       setFormNombreCompleto('');
       setFormUsername('');
       setFormEmail('');
-      setFormRol(roles[0]?.id || 'OPERADOR_PAGOS');
+      setFormRol(roles[0]?.codigo || 'OPERADOR_PAGOS');
+      setFormLocalId('');
       setFormActivo(true);
       setFormPassword('');
       setFormConfirmPassword('');
@@ -181,23 +238,32 @@ export default function UsuariosPage() {
     e.preventDefault();
     setSavingUser(true);
     try {
+      const localIdPayload = formLocalId ? Number(formLocalId) : null;
       if (editingUser) {
         const res = await api.put(`/usuarios/${editingUser.id}`, {
+          username: formUsername,
           nombreCompleto: formNombreCompleto,
           email: formEmail,
           rol: formRol,
+          localId: localIdPayload,
           activo: formActivo,
         });
         const actualizado = res.data?.data || res.data;
         if (actualizado && actualizado.id) {
           setUsuarios((prev) =>
             prev.map((u) =>
-              u.id === actualizado.id
+              String(u.id) === String(actualizado.id)
                 ? {
                     ...u,
+                    username: actualizado.username ?? formUsername,
                     nombreCompleto: actualizado.nombreCompleto ?? formNombreCompleto,
                     email: actualizado.email ?? formEmail,
                     rol: actualizado.rol ?? formRol,
+                    localId: actualizado.localId ?? localIdPayload,
+                    localCodigo: actualizado.localCodigo ?? null,
+                    localNombre: actualizado.localNombre ?? null,
+                    almacenId: actualizado.almacenId ?? null,
+                    almacenNombre: actualizado.almacenNombre ?? null,
                     activo: actualizado.activo ?? formActivo,
                   }
                 : u,
@@ -205,7 +271,7 @@ export default function UsuariosPage() {
           );
         }
         const currentUser = getCurrentUser();
-        if (currentUser && currentUser.id === editingUser.id) {
+        if (currentUser && String(currentUser.id) === String(editingUser.id)) {
           await refreshCurrentUser();
         }
         showToast('Usuario actualizado correctamente', false, `Datos de @${formUsername} guardados con éxito.`);
@@ -216,6 +282,7 @@ export default function UsuariosPage() {
           password: '123456',
           nombreCompleto: formNombreCompleto,
           rol: formRol,
+          localId: localIdPayload,
           activo: formActivo,
         });
         showToast('Usuario creado con clave temporal 123456', false, `Usuario @${formUsername} registrado.`);
@@ -301,7 +368,14 @@ export default function UsuariosPage() {
     if (!userToDelete) return;
     try {
       const res = await api.delete(`/usuarios/${userToDelete.id}`);
-      showToast(res.data.message || 'Operación completada', false, `Usuario @${userToDelete.username} eliminado.`);
+      const respData = res.data?.data || res.data;
+      showToast(
+        respData?.message || 'Operación completada',
+        false,
+        respData?.deactivated
+          ? `Cuenta @${userToDelete.username} desactivada por tener movimientos.`
+          : `Usuario @${userToDelete.username} eliminado.`,
+      );
       setShowDeleteUserModal(false);
       setUserToDelete(null);
       fetchUsuarios();
@@ -442,8 +516,26 @@ export default function UsuariosPage() {
               >
                 <option value="">Todos los Roles</option>
                 {roles.map((r) => (
-                  <option key={r.id} value={r.id}>
+                  <option key={r.id} value={r.codigo}>
                     {r.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="w-full md:w-60">
+              <select
+                value={filtroLocalId}
+                onChange={(e) => {
+                  setFiltroLocalId(e.target.value);
+                  setPage(1);
+                }}
+                className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#1E293B] focus:outline-none focus:border-[#8f0404]"
+              >
+                <option value="">Todas las Sedes</option>
+                <option value="SIN_SEDE">Sin sede fija (Todas)</option>
+                {sedes.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.nombre}
                   </option>
                 ))}
               </select>
@@ -473,6 +565,7 @@ export default function UsuariosPage() {
                     <th className="px-6 py-3.5">Usuario / Nombre</th>
                     <th className="px-6 py-3.5">Correo Electrónico</th>
                     <th className="px-6 py-3.5">Rol Asignado</th>
+                    <th className="px-6 py-3.5">Sede / Local</th>
                     <th className="px-6 py-3.5">Estado</th>
                     <th className="px-6 py-3.5">Último Acceso</th>
                     <th className="px-6 py-3.5 text-right">Acciones</th>
@@ -481,7 +574,7 @@ export default function UsuariosPage() {
                 <tbody className="divide-y divide-[#E2E8F0]">
                   {loading ? (
                     <tr>
-                      <td colSpan={6} className="px-6 py-10 text-center text-[#64748B]">
+                      <td colSpan={7} className="px-6 py-10 text-center text-[#64748B]">
                         <div className="flex items-center justify-center gap-2">
                           <svg className="animate-spin w-5 h-5 text-[#8f0404]" viewBox="0 0 24 24" fill="none">
                             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
@@ -491,9 +584,28 @@ export default function UsuariosPage() {
                         </div>
                       </td>
                     </tr>
+                  ) : loadError ? (
+                    <tr>
+                      <td colSpan={7} className="px-6 py-10 text-center">
+                        <div className="max-w-md mx-auto space-y-3">
+                          <p className="text-sm font-medium text-[#DC2626]">{loadError}</p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void fetchUsuarios();
+                              void fetchRoles();
+                              void fetchSedes();
+                            }}
+                            className="inline-flex items-center gap-2 px-4 py-2 bg-[#8f0404] text-white rounded-md hover:bg-[#730202] transition-colors text-xs font-semibold shadow-sm"
+                          >
+                            Reintentar carga
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
                   ) : usuarios.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-6 py-10 text-center text-[#64748B]">
+                      <td colSpan={7} className="px-6 py-10 text-center text-[#64748B]">
                         No se encontraron usuarios registrados con los criterios seleccionados.
                       </td>
                     </tr>
@@ -503,7 +615,7 @@ export default function UsuariosPage() {
                         <td className="px-6 py-4">
                           <div>
                             <span className="font-semibold text-[#1E293B]">{u.nombreCompleto}</span>
-                            <span className="block text-xs font-mono text-[#64748B]">@{u.username.toUpperCase()}</span>
+                            <span className="block text-xs font-mono text-[#64748B]">@{(u.username || '').toUpperCase()}</span>
                           </div>
                         </td>
                         <td className="px-6 py-4 text-[#64748B]">{u.email}</td>
@@ -511,6 +623,24 @@ export default function UsuariosPage() {
                           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-50 text-[#8f0404] border border-red-200">
                             {u.rolNombre || u.rol}
                           </span>
+                        </td>
+                        <td className="px-6 py-4">
+                          {u.localNombre ? (
+                            <div>
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded text-xs font-medium bg-slate-100 text-[#1E293B] border border-[#E2E8F0]">
+                                {u.localNombre}
+                              </span>
+                              {u.almacenNombre && (
+                                <span className="block text-[11px] text-[#64748B] mt-0.5">
+                                  Almacén: {u.almacenNombre}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded text-xs font-medium bg-slate-50 text-[#64748B] border border-dashed border-[#CBD5E1]">
+                              Todas las sedes
+                            </span>
+                          )}
                         </td>
                         <td className="px-6 py-4">
                           {u.activo ? (
@@ -657,7 +787,7 @@ export default function UsuariosPage() {
                   <input
                     type="text"
                     required
-                    disabled={!!editingUser}
+                    disabled={editingUser?.username === 'admin'}
                     placeholder="NOMBRE DE USUARIO"
                     value={formUsername}
                     onChange={(e) => setFormUsername(e.target.value.toUpperCase().trim())}
@@ -692,9 +822,9 @@ export default function UsuariosPage() {
                     className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#1E293B] focus:outline-none focus:border-[#8f0404]"
                   >
                     {roles.map((r) => {
-                      const info = getAreaFromRol(r.id, r.descripcion);
+                      const info = getAreaFromRol(r.codigo, r.descripcion);
                       return (
-                        <option key={r.id} value={r.id} disabled={!r.activo}>
+                        <option key={r.id} value={r.codigo} disabled={!r.activo}>
                           [{info.label}] {r.nombre} {!r.activo ? '(Desactivado)' : ''}
                         </option>
                       );
@@ -713,6 +843,28 @@ export default function UsuariosPage() {
                     <span className="text-sm font-medium text-[#1E293B]">Cuenta Activa</span>
                   </label>
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#1E293B] uppercase tracking-wider mb-1">
+                  Sede / Local Perteneciente
+                </label>
+                <select
+                  value={formLocalId}
+                  onChange={(e) => setFormLocalId(e.target.value)}
+                  className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#1E293B] focus:outline-none focus:border-[#8f0404]"
+                >
+                  <option value="">Sin sede fija (Acceso a todas las sedes)</option>
+                  {sedes.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.codigo} — {s.nombre}
+                      {s.almacenNombre ? ` (Almacén: ${s.almacenNombre})` : ''}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-[#64748B] mt-1">
+                  Opcional para Administradores y Auditores. Si se asigna una sede a un operador, sus entregas de Distintivos quedarán fijadas a dicha sede y su almacén.
+                </p>
               </div>
 
               {/* Contraseña Inicial Automática (solo al crear) */}

@@ -210,6 +210,8 @@ export class LegacyService implements OnModuleInit, OnModuleDestroy {
         c.cCodigoCIP AS NUM_COLEGIATURA,
         c.cConsValorEstadoColegiado AS ESTADO_COLEGIADO_COD,
         COALESCE(estCol.cConsDescripcion, 'Normal') AS ESTADO_COLEGIADO,
+        c.cConsValorTipoAsociado AS TIPO_ASOCIADO_COD,
+        COALESCE(tipAsoc.cConsDescripcion, 'Ordinario') AS TIPO_ASOCIADO,
         COALESCE(doc.cDocumentoIdentidad, '') AS DNI,
         p.cNombres AS NOMBRES,
         p.cApPaterno AS APELLIDO_PATERNO,
@@ -239,6 +241,14 @@ export class LegacyService implements OnModuleInit, OnModuleDestroy {
       ) cc ON c.nIdColegiado = cc.nIdColegiado
       LEFT JOIN TCapitulo cap ON cc.nIdCapitulo = cap.nIdCapitulo
       LEFT JOIN TPersonaNatural pn ON p.nIdPersona = pn.nIdPersona
+      LEFT JOIN TConstante estCol ON estCol.nConsCod = 1103 AND (
+        estCol.cConsValor = c.cConsValorEstadoColegiado
+        OR LTRIM(RTRIM(estCol.cConsValor)) = LTRIM(RTRIM(c.cConsValorEstadoColegiado))
+      )
+      LEFT JOIN TConstante tipAsoc ON tipAsoc.nConsCod = 1101 AND (
+        tipAsoc.cConsValor = c.cConsValorTipoAsociado
+        OR LTRIM(RTRIM(tipAsoc.cConsValor)) = LTRIM(RTRIM(c.cConsValorTipoAsociado))
+      )
       WHERE ${whereClause}
       ORDER BY 
         CASE WHEN c.cCodigoCIP IS NOT NULL AND c.cCodigoCIP <> '' THEN 0 ELSE 1 END,
@@ -275,6 +285,359 @@ export class LegacyService implements OnModuleInit, OnModuleDestroy {
       page,
       limit,
       totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  async getCatalogosPadronColegiados() {
+    const disponible = await this.ensureConnected();
+    if (!disponible) {
+      return {
+        capitulos: [],
+        estadosColegiado: [],
+        tiposAsociado: [],
+        sexos: [],
+      };
+    }
+
+    const qCapitulos = `
+      SELECT nIdCapitulo AS id, LTRIM(RTRIM(cNombreCap)) AS nombre
+      FROM TCapitulo
+      WHERE cNombreCap IS NOT NULL AND LTRIM(RTRIM(cNombreCap)) <> ''
+      ORDER BY cNombreCap ASC
+    `;
+    const qEstados = `
+      SELECT LTRIM(RTRIM(cConsValor)) AS codigo, LTRIM(RTRIM(cConsDescripcion)) AS nombre
+      FROM TConstante
+      WHERE nConsCod = 1103 AND LTRIM(RTRIM(cConsValor)) <> '1103'
+      ORDER BY cConsValor ASC
+    `;
+    const qTipos = `
+      SELECT LTRIM(RTRIM(cConsValor)) AS codigo, LTRIM(RTRIM(cConsDescripcion)) AS nombre
+      FROM TConstante
+      WHERE nConsCod = 1101 AND LTRIM(RTRIM(cConsValor)) <> '1101'
+      ORDER BY cConsValor ASC
+    `;
+    const qSexos = `
+      SELECT LTRIM(RTRIM(cConsValor)) AS codigo, LTRIM(RTRIM(cConsDescripcion)) AS nombre
+      FROM TConstante
+      WHERE nConsCod = 1020 AND LTRIM(RTRIM(cConsValor)) <> '1020'
+      ORDER BY cConsValor ASC
+    `;
+
+    this.enforceReadOnly(qCapitulos);
+    this.enforceReadOnly(qEstados);
+    this.enforceReadOnly(qTipos);
+    this.enforceReadOnly(qSexos);
+
+    // Consultas secuenciales con Request propio por consulta (estabilidad ODBC Windows)
+    const capRes = await this.runQuery((req) => req.query(qCapitulos));
+    const estRes = await this.runQuery((req) => req.query(qEstados));
+    const tipRes = await this.runQuery((req) => req.query(qTipos));
+    const sexRes = await this.runQuery((req) => req.query(qSexos));
+
+    return {
+      capitulos: (capRes.recordset || []).map((r: any) => ({
+        id: Number(r.id),
+        nombre: String(r.nombre || '').trim(),
+      })),
+      estadosColegiado: (estRes.recordset || []).map((r: any) => ({
+        codigo: String(r.codigo || '').trim(),
+        nombre: String(r.nombre || '').trim(),
+      })),
+      tiposAsociado: (tipRes.recordset || []).map((r: any) => ({
+        codigo: String(r.codigo || '').trim(),
+        nombre: String(r.nombre || '').trim(),
+      })),
+      sexos: (sexRes.recordset || []).map((r: any) => ({
+        codigo: String(r.codigo || '').trim(),
+        nombre: String(r.nombre || '').trim(),
+      })),
+    };
+  }
+
+  async consultarPadronColegiados(
+    filtros: {
+      search?: string;
+      capituloId?: number;
+      habilitado?: 'TODOS' | 'HABILITADO' | 'NO_HABILITADO';
+      estadoColegiado?: string;
+      tipoAsociado?: string;
+      sexo?: string;
+      fechaIngresoDesde?: string;
+      fechaIngresoHasta?: string;
+      fechaUltimoPagoDesde?: string;
+      fechaUltimoPagoHasta?: string;
+      conCorreo?: 'TODOS' | 'SI' | 'NO';
+      conCelular?: 'TODOS' | 'SI' | 'NO';
+      sortBy?: string;
+      sortDir?: 'asc' | 'desc';
+      page?: number;
+      limit?: number;
+    },
+    options?: {
+      exportMode?: boolean;
+      maxExportRows?: number;
+    },
+  ) {
+    const disponible = await this.ensureConnected();
+    const page = Math.max(1, Number(filtros.page) || 1);
+    const limit = Math.max(1, Math.min(100, Number(filtros.limit) || 25));
+    const emptyResumen = {
+      total: 0,
+      habilitados: 0,
+      noHabilitados: 0,
+      ordinarios: 0,
+      vitalicios: 0,
+      conCorreo: 0,
+      conCelular: 0,
+    };
+
+    if (!disponible) {
+      return {
+        items: [],
+        resumen: emptyResumen,
+        pagination: { total: 0, page, limit, totalPages: 1 },
+      };
+    }
+
+    const search = (filtros.search || '').trim();
+    const capituloId =
+      filtros.capituloId && Number.isInteger(Number(filtros.capituloId)) && Number(filtros.capituloId) > 0
+        ? Number(filtros.capituloId)
+        : null;
+    const habilitado = filtros.habilitado || 'TODOS';
+    const estadoColegiado =
+      filtros.estadoColegiado && filtros.estadoColegiado !== 'TODOS'
+        ? filtros.estadoColegiado.trim()
+        : null;
+    const tipoAsociado =
+      filtros.tipoAsociado && filtros.tipoAsociado !== 'TODOS'
+        ? filtros.tipoAsociado.trim()
+        : null;
+    const sexo = filtros.sexo && filtros.sexo !== 'TODOS' ? filtros.sexo.trim() : null;
+    const fechaIngresoDesde = filtros.fechaIngresoDesde?.trim() || null;
+    const fechaIngresoHasta = filtros.fechaIngresoHasta?.trim() || null;
+    const fechaUltimoPagoDesde = filtros.fechaUltimoPagoDesde?.trim() || null;
+    const fechaUltimoPagoHasta = filtros.fechaUltimoPagoHasta?.trim() || null;
+    const conCorreo = filtros.conCorreo || 'TODOS';
+    const conCelular = filtros.conCelular || 'TODOS';
+
+    const whereParts: string[] = ['1 = 1'];
+
+    if (search) {
+      whereParts.push(`(
+        c.cCodigoCIP = @searchExact OR
+        c.cCodigoCIP LIKE @searchLike OR
+        doc.cDocumentoIdentidad = @searchExact OR
+        doc.cDocumentoIdentidad LIKE @searchLike OR
+        p.cNombres LIKE @searchLike OR
+        p.cApPaterno LIKE @searchLike OR
+        p.cApMaterno LIKE @searchLike OR
+        (p.cApPaterno + ' ' + COALESCE(p.cApMaterno, '') + ' ' + p.cNombres) LIKE @searchLike OR
+        (p.cNombres + ' ' + p.cApPaterno + ' ' + COALESCE(p.cApMaterno, '')) LIKE @searchLike
+      )`);
+    }
+
+    if (capituloId !== null) {
+      whereParts.push('cc.nIdCapitulo = @capituloId');
+    }
+
+    if (habilitado === 'HABILITADO') {
+      whereParts.push('c.bHabilitado = 1');
+    } else if (habilitado === 'NO_HABILITADO') {
+      whereParts.push('(c.bHabilitado = 0 OR c.bHabilitado IS NULL)');
+    }
+
+    if (estadoColegiado) {
+      whereParts.push('LTRIM(RTRIM(ISNULL(c.cConsValorEstadoColegiado, \'\'))) = @estadoColegiado');
+    }
+
+    if (tipoAsociado) {
+      whereParts.push('LTRIM(RTRIM(ISNULL(c.cConsValorTipoAsociado, \'\'))) = @tipoAsociado');
+    }
+
+    if (sexo) {
+      whereParts.push('LTRIM(RTRIM(ISNULL(pn.cConsValorSexo, \'\'))) = @sexo');
+    }
+
+    if (fechaIngresoDesde) {
+      whereParts.push('cc.dFechaIncorporacionACIP >= CAST(@fechaIngresoDesde AS DATE)');
+    }
+    if (fechaIngresoHasta) {
+      whereParts.push('cc.dFechaIncorporacionACIP < DATEADD(DAY, 1, CAST(@fechaIngresoHasta AS DATE))');
+    }
+
+    if (fechaUltimoPagoDesde) {
+      whereParts.push('c.dFechaUltimoPago >= CAST(@fechaUltimoPagoDesde AS DATE)');
+    }
+    if (fechaUltimoPagoHasta) {
+      whereParts.push('c.dFechaUltimoPago < DATEADD(DAY, 1, CAST(@fechaUltimoPagoHasta AS DATE))');
+    }
+
+    if (conCorreo === 'SI') {
+      whereParts.push("NULLIF(LTRIM(RTRIM(ISNULL(p.cCorreoElectronico1, ''))), '') IS NOT NULL");
+    } else if (conCorreo === 'NO') {
+      whereParts.push("NULLIF(LTRIM(RTRIM(ISNULL(p.cCorreoElectronico1, ''))), '') IS NULL");
+    }
+
+    if (conCelular === 'SI') {
+      whereParts.push("NULLIF(LTRIM(RTRIM(COALESCE(p.cNroCelular1, p.cTelefonoFijo, ''))), '') IS NOT NULL");
+    } else if (conCelular === 'NO') {
+      whereParts.push("NULLIF(LTRIM(RTRIM(COALESCE(p.cNroCelular1, p.cTelefonoFijo, ''))), '') IS NULL");
+    }
+
+    const whereClause = whereParts.join(' AND ');
+
+    const dir = filtros.sortDir === 'desc' ? 'DESC' : 'ASC';
+    const orderByMap: Record<string, string> = {
+      cip: `CASE WHEN c.cCodigoCIP IS NOT NULL AND c.cCodigoCIP <> '' THEN 0 ELSE 1 END, TRY_CAST(c.cCodigoCIP AS INT) ${dir}, c.cCodigoCIP ${dir}`,
+      nombre: `p.cApPaterno ${dir}, p.cApMaterno ${dir}, p.cNombres ${dir}`,
+      capitulo: `COALESCE(cap.cNombreCap, '') ${dir}, p.cApPaterno ASC, p.cNombres ASC`,
+      fechaIngreso: `cc.dFechaIncorporacionACIP ${dir}, p.cApPaterno ASC`,
+      fechaUltimoPago: `c.dFechaUltimoPago ${dir}, p.cApPaterno ASC`,
+      habilitado: `COALESCE(c.bHabilitado, 0) ${dir}, p.cApPaterno ASC, p.cNombres ASC`,
+    };
+    const orderByClause = orderByMap[filtros.sortBy || 'nombre'] || orderByMap.nombre;
+
+    const baseFrom = `
+      FROM TColegiado c
+      INNER JOIN TPersona p ON c.nIdPersona = p.nIdPersona
+      LEFT JOIN (
+        SELECT nIdPersona, MAX(cDocumentoIdentidad) AS cDocumentoIdentidad
+        FROM TDocumentoPersona
+        GROUP BY nIdPersona
+      ) doc ON p.nIdPersona = doc.nIdPersona
+      LEFT JOIN (
+        SELECT nIdColegiado, MAX(nIdCapitulo) AS nIdCapitulo, MAX(dFechaIncorporacionACIP) AS dFechaIncorporacionACIP
+        FROM TColegiadoCapitulo
+        GROUP BY nIdColegiado
+      ) cc ON c.nIdColegiado = cc.nIdColegiado
+      LEFT JOIN TCapitulo cap ON cc.nIdCapitulo = cap.nIdCapitulo
+      LEFT JOIN TPersonaNatural pn ON p.nIdPersona = pn.nIdPersona
+    `;
+
+    const summaryQuery = `
+      SELECT
+        COUNT(*) AS total,
+        SUM(CASE WHEN c.bHabilitado = 1 THEN 1 ELSE 0 END) AS habilitados,
+        SUM(CASE WHEN c.bHabilitado = 0 OR c.bHabilitado IS NULL THEN 1 ELSE 0 END) AS noHabilitados,
+        SUM(CASE WHEN LTRIM(RTRIM(ISNULL(c.cConsValorTipoAsociado, ''))) = '2' THEN 1 ELSE 0 END) AS vitalicios,
+        SUM(CASE WHEN LTRIM(RTRIM(ISNULL(c.cConsValorTipoAsociado, ''))) <> '2' THEN 1 ELSE 0 END) AS ordinarios,
+        SUM(CASE WHEN NULLIF(LTRIM(RTRIM(ISNULL(p.cCorreoElectronico1, ''))), '') IS NOT NULL THEN 1 ELSE 0 END) AS conCorreo,
+        SUM(CASE WHEN NULLIF(LTRIM(RTRIM(COALESCE(p.cNroCelular1, p.cTelefonoFijo, ''))), '') IS NOT NULL THEN 1 ELSE 0 END) AS conCelular
+      ${baseFrom}
+      WHERE ${whereClause}
+      OPTION (MAX_GRANT_PERCENT = 1)
+    `;
+
+    const offset = (page - 1) * limit;
+    const exportMode = Boolean(options?.exportMode);
+    const maxExportRows = Math.max(1, Math.min(25000, Number(options?.maxExportRows) || 25000));
+
+    const selectCols = `
+      SELECT ${exportMode ? `TOP (${maxExportRows})` : ''}
+        c.nIdColegiado AS COLEGIADO_ID,
+        LTRIM(RTRIM(COALESCE(c.cCodigoCIP, ''))) AS NUM_COLEGIATURA,
+        LTRIM(RTRIM(COALESCE(doc.cDocumentoIdentidad, ''))) AS DNI,
+        LTRIM(RTRIM(COALESCE(p.cNombres, ''))) AS NOMBRES,
+        LTRIM(RTRIM(COALESCE(p.cApPaterno, ''))) AS APELLIDO_PATERNO,
+        LTRIM(RTRIM(COALESCE(p.cApMaterno, ''))) AS APELLIDO_MATERNO,
+        cc.nIdCapitulo AS CAPITULO_ID,
+        LTRIM(RTRIM(COALESCE(cap.cNombreCap, ''))) AS ESPECIALIDAD,
+        COALESCE(c.bHabilitado, 0) AS HABILITADO,
+        CASE WHEN c.bHabilitado = 1 THEN 'HABILITADO' ELSE 'NO HABILITADO' END AS ESTADO_COLEGIATURA,
+        LTRIM(RTRIM(COALESCE(c.cConsValorEstadoColegiado, ''))) AS ESTADO_COLEGIADO_COD,
+        COALESCE(estCol.cConsDescripcion, 'Normal') AS ESTADO_COLEGIADO,
+        LTRIM(RTRIM(COALESCE(c.cConsValorTipoAsociado, ''))) AS TIPO_ASOCIADO_COD,
+        COALESCE(tipAsoc.cConsDescripcion, 'Ordinario') AS TIPO_ASOCIADO,
+        LTRIM(RTRIM(COALESCE(pn.cConsValorSexo, ''))) AS SEXO_COD,
+        COALESCE(sx.cConsDescripcion, '') AS SEXO,
+        cc.dFechaIncorporacionACIP AS FECHA_INGRESO,
+        c.dFechaUltimoPago AS FECHA_ULTIMO_PAGO,
+        c.dFechaHabilitado AS FECHA_HABILITADO,
+        p.dFechaNacCreacion AS FECHA_NACIMIENTO,
+        LTRIM(RTRIM(COALESCE(p.cNroCelular1, p.cTelefonoFijo, ''))) AS TELEFONO,
+        LTRIM(RTRIM(COALESCE(p.cCorreoElectronico1, ''))) AS EMAIL,
+        LTRIM(RTRIM(COALESCE(p.cDireccion, ''))) AS DIRECCION
+      ${baseFrom}
+      LEFT JOIN TConstante estCol ON estCol.nConsCod = 1103 AND (
+        estCol.cConsValor = c.cConsValorEstadoColegiado
+        OR LTRIM(RTRIM(estCol.cConsValor)) = LTRIM(RTRIM(c.cConsValorEstadoColegiado))
+      )
+      LEFT JOIN TConstante tipAsoc ON tipAsoc.nConsCod = 1101 AND (
+        tipAsoc.cConsValor = c.cConsValorTipoAsociado
+        OR LTRIM(RTRIM(tipAsoc.cConsValor)) = LTRIM(RTRIM(c.cConsValorTipoAsociado))
+      )
+      LEFT JOIN TConstante sx ON sx.nConsCod = 1020 AND (
+        sx.cConsValor = pn.cConsValorSexo
+        OR LTRIM(RTRIM(sx.cConsValor)) = LTRIM(RTRIM(pn.cConsValorSexo))
+      )
+      WHERE ${whereClause}
+      ORDER BY ${orderByClause}
+      ${exportMode ? '' : `OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`}
+      OPTION (MAX_GRANT_PERCENT = 1)
+    `;
+
+    this.enforceReadOnly(summaryQuery);
+    this.enforceReadOnly(selectCols);
+
+    const bindFilters = (request: sql.Request) => {
+      if (search) {
+        request.input('searchExact', sql.VarChar(50), search);
+        request.input('searchLike', sql.VarChar(200), `%${search}%`);
+      }
+      if (capituloId !== null) {
+        request.input('capituloId', sql.Int, capituloId);
+      }
+      if (estadoColegiado) {
+        request.input('estadoColegiado', sql.VarChar(20), estadoColegiado);
+      }
+      if (tipoAsociado) {
+        request.input('tipoAsociado', sql.VarChar(20), tipoAsociado);
+      }
+      if (sexo) {
+        request.input('sexo', sql.VarChar(20), sexo);
+      }
+      if (fechaIngresoDesde) {
+        request.input('fechaIngresoDesde', sql.VarChar(10), fechaIngresoDesde);
+      }
+      if (fechaIngresoHasta) {
+        request.input('fechaIngresoHasta', sql.VarChar(10), fechaIngresoHasta);
+      }
+      if (fechaUltimoPagoDesde) {
+        request.input('fechaUltimoPagoDesde', sql.VarChar(10), fechaUltimoPagoDesde);
+      }
+      if (fechaUltimoPagoHasta) {
+        request.input('fechaUltimoPagoHasta', sql.VarChar(10), fechaUltimoPagoHasta);
+      }
+      return request;
+    };
+
+    const summaryResult = await this.runQuery((req) => bindFilters(req).query(summaryQuery));
+    const sumRow = summaryResult.recordset?.[0] || {};
+    const total = Number(sumRow.total || 0);
+
+    const resumen = {
+      total,
+      habilitados: Number(sumRow.habilitados || 0),
+      noHabilitados: Number(sumRow.noHabilitados || 0),
+      ordinarios: Number(sumRow.ordinarios || 0),
+      vitalicios: Number(sumRow.vitalicios || 0),
+      conCorreo: Number(sumRow.conCorreo || 0),
+      conCelular: Number(sumRow.conCelular || 0),
+    };
+
+    const dataResult = await this.runQuery((req) => bindFilters(req).query(selectCols));
+
+    return {
+      items: dataResult.recordset || [],
+      resumen,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.max(1, Math.ceil(total / limit)),
+      },
     };
   }
 

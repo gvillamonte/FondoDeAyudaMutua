@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { parseUserIdList } from '../common/utils/user-id.util';
 import { FamService } from '../fam/fam.service';
 
 @Injectable()
@@ -417,21 +418,22 @@ export class ExpedienteSlaService {
       }),
     ]);
 
-    // Resolver UUIDs de usuarios a usernames
-    const userIds = [...new Set(logs.map((l: any) => l.userId).filter((id: string) => id && !['system', 'Sistema'].includes(id)))];
-    if (solicitud?.registradoPor && !userIds.includes(solicitud.registradoPor)) {
-      userIds.push(solicitud.registradoPor);
-    }
+    // Resolver IDs de usuarios a nombres visibles
+    const rawUserIds = [
+      ...logs.map((l: any) => l.userId),
+      ...(solicitud?.registradoPor ? [solicitud.registradoPor] : []),
+    ];
+    const numericUserIds = parseUserIdList(rawUserIds);
 
     const userMap: Record<string, string> = {};
-    if (userIds.length > 0) {
+    if (numericUserIds.length > 0) {
       try {
         const usuarios = await (this.prisma as any).usuario.findMany({
-          where: { id: { in: userIds } },
+          where: { id: { in: numericUserIds } },
           select: { id: true, username: true, nombreCompleto: true },
         });
         for (const u of usuarios) {
-          userMap[u.id] = u.nombreCompleto || u.username;
+          userMap[String(u.id)] = u.nombreCompleto || u.username;
         }
       } catch {}
     }
@@ -462,7 +464,7 @@ export class ExpedienteSlaService {
     return logs.map((log: any) => {
       let mensaje = '';
       const changes = log.changesJson ? JSON.parse(log.changesJson) : {};
-      const userName = changes.userName || userMap[log.userId] || log.userId || 'Sistema';
+      const userName = changes.userName || userMap[String(log.userId)] || String(log.userId || 'Sistema');
 
       const estadoAnterior =
         changes.transicion?.estadoAnterior ||

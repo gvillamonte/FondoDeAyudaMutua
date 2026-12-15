@@ -31,4 +31,11 @@ export class QueryUsuarioDto {
   @IsOptional()
   @IsString()
   activo?: string;
+
+  @ApiPropertyOptional({
+    description: 'ID numérico de la sede/local o "SIN_SEDE" para usuarios sin sede fija',
+  })
+  @IsOptional()
+  @IsString()
+  localId?: string;
 }

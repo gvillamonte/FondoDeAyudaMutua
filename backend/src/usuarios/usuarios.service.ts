@@ -6,7 +6,8 @@ import {
 } from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
-import { AuditService } from '../audit/audit.service';
+import { AuditService, PORTAL_COLEGIADOS_SYSTEM_USER_ID } from '../audit/audit.service';
+import { requireUserId } from '../common/utils/user-id.util';
 import { CreateUsuarioDto } from './dto/create-usuario.dto';
 import { UpdateUsuarioDto } from './dto/update-usuario.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
@@ -19,9 +20,37 @@ export class UsuariosService {
     private auditService: AuditService,
   ) {}
 
+  private readonly localInclude = {
+    select: {
+      id: true,
+      codigo: true,
+      nombre: true,
+      activo: true,
+      almacenId: true,
+      almacen: {
+        select: {
+          id: true,
+          codigo: true,
+          nombre: true,
+        },
+      },
+    },
+  };
+
+  private resolveRolWhere(rolInput: string | number): { id: number } | { codigo: string } {
+    if (typeof rolInput === 'number' && Number.isInteger(rolInput) && rolInput > 0) {
+      return { id: rolInput };
+    }
+    const raw = String(rolInput).trim();
+    if (/^\d+$/.test(raw)) {
+      return { id: Number(raw) };
+    }
+    return { codigo: raw.toUpperCase() };
+  }
+
   private sanitizeUser(user: any) {
     if (!user) return null;
-    const { passwordHash, resetPasswordToken, ...sanitized } = user;
+    const { passwordHash, resetPasswordToken, local, ...sanitized } = user;
     let modulos: string[] = [];
     if (user.rolInfo?.modulos) {
       try {
@@ -30,11 +59,19 @@ export class UsuariosService {
         modulos = [];
       }
     }
+    const rolCodigo = user.rolInfo?.codigo || user.rol || '';
     return {
       ...sanitized,
+      rolId: user.rolId ?? user.rolInfo?.id ?? null,
+      rol: rolCodigo,
       debeCambiarPassword: Boolean(user.debeCambiarPassword),
-      rolNombre: user.rolInfo?.nombre || user.rol,
+      rolNombre: user.rolInfo?.nombre || rolCodigo,
       modulos,
+      localId: user.localId ?? null,
+      localCodigo: local?.codigo ?? null,
+      localNombre: local?.nombre ?? null,
+      almacenId: local?.almacenId ?? null,
+      almacenNombre: local?.almacen?.nombre ?? null,
     };
   }
 
@@ -55,11 +92,27 @@ export class UsuariosService {
     }
 
     if (query.rol) {
-      where.rol = query.rol;
+      const rawRol = String(query.rol).trim();
+      if (/^\d+$/.test(rawRol)) {
+        where.rolId = Number(rawRol);
+      } else {
+        where.rolInfo = { codigo: rawRol.toUpperCase() };
+      }
     }
 
     if (query.activo !== undefined && query.activo !== '') {
       where.activo = query.activo === 'true' || query.activo === '1';
+    }
+
+    if (query.localId !== undefined && query.localId !== '') {
+      if (query.localId === 'SIN_SEDE') {
+        where.localId = null;
+      } else {
+        const parsedLocalId = Number(query.localId);
+        if (Number.isInteger(parsedLocalId) && parsedLocalId > 0) {
+          where.localId = parsedLocalId;
+        }
+      }
     }
 
     const [total, usuarios] = await Promise.all([
@@ -73,11 +126,13 @@ export class UsuariosService {
           rolInfo: {
             select: {
               id: true,
+              codigo: true,
               nombre: true,
               modulos: true,
               activo: true,
             },
           },
+          local: this.localInclude,
         },
       }),
     ]);
@@ -93,11 +148,13 @@ export class UsuariosService {
     };
   }
 
-  async findOne(id: string) {
+  async findOne(id: string | number) {
+    const numericId = requireUserId(id, 'usuario');
     const usuario = await this.prisma.usuario.findUnique({
-      where: { id },
+      where: { id: numericId },
       include: {
         rolInfo: true,
+        local: this.localInclude,
       },
     });
 
@@ -110,22 +167,27 @@ export class UsuariosService {
 
   async create(
     dto: CreateUsuarioDto,
-    currentUserId: string = '00000000-0000-0000-0000-000000000001',
+    currentUserId: string | number = PORTAL_COLEGIADOS_SYSTEM_USER_ID,
     ip?: string,
     ua?: string,
   ) {
-    const username = dto.username.trim().toLowerCase();
+    const username = dto.username.trim().toUpperCase();
     const email = dto.email.trim().toLowerCase();
 
     // Validar unicidad de username y email
     const existing = await this.prisma.usuario.findFirst({
       where: {
-        OR: [{ username }, { email }],
+        OR: [
+          { username },
+          { username: username.toLowerCase() },
+          { email },
+          { email: email.toUpperCase() },
+        ],
       },
     });
 
     if (existing) {
-      if (existing.username.toLowerCase() === username) {
+      if (existing.username.toUpperCase() === username) {
         throw new ConflictException(`El nombre de usuario '${username}' ya está registrado`);
       }
       if (existing.email.toLowerCase() === email) {
@@ -135,7 +197,7 @@ export class UsuariosService {
 
     // Validar que el rol exista
     const rol = await this.prisma.rol.findUnique({
-      where: { id: dto.rol },
+      where: this.resolveRolWhere(dto.rol),
     });
 
     if (!rol) {
@@ -144,6 +206,18 @@ export class UsuariosService {
 
     if (!rol.activo) {
       throw new BadRequestException(`El rol '${rol.nombre}' está desactivado`);
+    }
+
+    // Validar sede/local si se asignó
+    const localId = dto.localId ?? null;
+    if (localId !== null) {
+      const local = await this.prisma.local.findUnique({ where: { id: localId } });
+      if (!local) {
+        throw new BadRequestException(`La sede seleccionada (ID ${localId}) no existe en el sistema`);
+      }
+      if (!local.activo) {
+        throw new BadRequestException(`La sede '${local.nombre}' se encuentra inactiva`);
+      }
     }
 
     // Contraseña inicial: '123456' por defecto si no se especifica, y forzar cambio en primer login
@@ -156,12 +230,14 @@ export class UsuariosService {
         email,
         passwordHash,
         nombreCompleto: dto.nombreCompleto.trim(),
-        rol: dto.rol,
+        rolId: rol.id,
         activo: dto.activo ?? true,
         debeCambiarPassword: true,
+        localId,
       },
       include: {
         rolInfo: true,
+        local: this.localInclude,
       },
     });
 
@@ -169,13 +245,15 @@ export class UsuariosService {
       userId: currentUserId,
       action: 'CREATE',
       entity: 'usuario',
-      entityId: usuario.id,
+      entityId: String(usuario.id),
       changes: {
         username: { old: null, new: usuario.username },
         email: { old: null, new: usuario.email },
         nombreCompleto: { old: null, new: usuario.nombreCompleto },
-        rol: { old: null, new: usuario.rol },
+        rolId: { old: null, new: rol.id },
+        rol: { old: null, new: rol.codigo },
         activo: { old: null, new: usuario.activo },
+        localId: { old: null, new: usuario.localId },
       },
       ipAddress: ip,
       userAgent: ua,
@@ -185,19 +263,38 @@ export class UsuariosService {
   }
 
   async update(
-    id: string,
+    id: string | number,
     dto: UpdateUsuarioDto,
-    currentUserId: string = '00000000-0000-0000-0000-000000000001',
+    currentUserId: string | number = PORTAL_COLEGIADOS_SYSTEM_USER_ID,
     ip?: string,
     ua?: string,
   ) {
-    const usuario = await this.prisma.usuario.findUnique({ where: { id } });
+    const numericId = requireUserId(id, 'usuario');
+    const usuario = await this.prisma.usuario.findUnique({
+      where: { id: numericId },
+      include: { rolInfo: { select: { id: true, codigo: true } } },
+    });
     if (!usuario) {
       throw new NotFoundException(`Usuario con ID '${id}' no encontrado`);
     }
 
     const dataToUpdate: any = {};
     const changes: Record<string, { old: any; new: any }> = {};
+
+    if (dto.username !== undefined) {
+      const username = dto.username.trim().toLowerCase();
+      if (usuario.username.toLowerCase() === 'admin' && username !== 'admin') {
+        throw new BadRequestException('No se puede cambiar el nombre de usuario del administrador principal');
+      }
+      if (username !== usuario.username.toLowerCase()) {
+        const existingUsername = await this.prisma.usuario.findUnique({ where: { username } });
+        if (existingUsername && existingUsername.id !== numericId) {
+          throw new ConflictException(`El nombre de usuario '${username}' ya pertenece a otro usuario`);
+        }
+      }
+      changes.username = { old: usuario.username, new: username };
+      dataToUpdate.username = username;
+    }
 
     if (dto.nombreCompleto !== undefined) {
       const nombreCompleto = dto.nombreCompleto.trim();
@@ -209,7 +306,7 @@ export class UsuariosService {
       const email = dto.email.trim().toLowerCase();
       if (email !== usuario.email.toLowerCase()) {
         const existingEmail = await this.prisma.usuario.findUnique({ where: { email } });
-        if (existingEmail && existingEmail.id !== id) {
+        if (existingEmail && existingEmail.id !== numericId) {
           throw new ConflictException(`El correo electrónico '${email}' ya pertenece a otro usuario`);
         }
       }
@@ -218,12 +315,13 @@ export class UsuariosService {
     }
 
     if (dto.rol !== undefined) {
-      const rol = await this.prisma.rol.findUnique({ where: { id: dto.rol } });
+      const rol = await this.prisma.rol.findUnique({ where: this.resolveRolWhere(dto.rol) });
       if (!rol) {
         throw new BadRequestException(`El rol '${dto.rol}' no existe`);
       }
-      changes.rol = { old: usuario.rol, new: dto.rol };
-      dataToUpdate.rol = dto.rol;
+      changes.rolId = { old: usuario.rolId, new: rol.id };
+      changes.rol = { old: usuario.rolInfo?.codigo ?? null, new: rol.codigo };
+      dataToUpdate.rolId = rol.id;
     }
 
     if (dto.activo !== undefined) {
@@ -235,23 +333,37 @@ export class UsuariosService {
 
       if (!dto.activo) {
         await this.prisma.refreshToken.updateMany({
-          where: { userId: id, revoked: false },
+          where: { userId: numericId, revoked: false },
           data: { revoked: true },
         });
       }
     }
 
+    if (dto.localId !== undefined) {
+      if (dto.localId !== null) {
+        const local = await this.prisma.local.findUnique({ where: { id: dto.localId } });
+        if (!local) {
+          throw new BadRequestException(`La sede seleccionada (ID ${dto.localId}) no existe en el sistema`);
+        }
+        if (!local.activo) {
+          throw new BadRequestException(`La sede '${local.nombre}' se encuentra inactiva`);
+        }
+      }
+      changes.localId = { old: (usuario as any).localId ?? null, new: dto.localId };
+      dataToUpdate.localId = dto.localId;
+    }
+
     const updated = await this.prisma.usuario.update({
-      where: { id },
+      where: { id: numericId },
       data: dataToUpdate,
-      include: { rolInfo: true },
+      include: { rolInfo: true, local: this.localInclude },
     });
 
     await this.auditService.log({
       userId: currentUserId,
       action: 'UPDATE',
       entity: 'usuario',
-      entityId: id,
+      entityId: String(numericId),
       changes,
       ipAddress: ip,
       userAgent: ua,
@@ -261,13 +373,17 @@ export class UsuariosService {
   }
 
   async changePassword(
-    id: string,
+    id: string | number,
     dto: ChangePasswordDto,
-    currentUserId: string = '00000000-0000-0000-0000-000000000001',
+    currentUserId: string | number = PORTAL_COLEGIADOS_SYSTEM_USER_ID,
     ip?: string,
     ua?: string,
   ) {
-    const usuario = await this.prisma.usuario.findUnique({ where: { id } });
+    const numericId = requireUserId(id, 'usuario');
+    const usuario = await this.prisma.usuario.findUnique({
+      where: { id: numericId },
+      include: { rolInfo: { select: { id: true, codigo: true } } },
+    });
     if (!usuario) {
       throw new NotFoundException(`Usuario con ID '${id}' no encontrado`);
     }
@@ -275,7 +391,7 @@ export class UsuariosService {
     const newPasswordHash = await bcrypt.hash(dto.password, 12);
 
     await this.prisma.usuario.update({
-      where: { id },
+      where: { id: numericId },
       data: {
         passwordHash: newPasswordHash,
         debeCambiarPassword: false,
@@ -284,7 +400,7 @@ export class UsuariosService {
 
     // Revocar tokens anteriores por seguridad
     await this.prisma.refreshToken.updateMany({
-      where: { userId: id, revoked: false },
+      where: { userId: numericId, revoked: false },
       data: { revoked: true },
     });
 
@@ -292,7 +408,7 @@ export class UsuariosService {
       userId: currentUserId,
       action: 'CHANGE_PASSWORD',
       entity: 'usuario',
-      entityId: id,
+      entityId: String(numericId),
       changes: {
         password: { old: '***', new: '***' },
       },
@@ -303,13 +419,68 @@ export class UsuariosService {
     return { message: 'Contraseña actualizada correctamente' };
   }
 
-  async toggleEstado(
-    id: string,
-    currentUserId: string = '00000000-0000-0000-0000-000000000001',
+  async resetPasswordToDefault(
+    id: string | number,
+    currentUserId: string | number = PORTAL_COLEGIADOS_SYSTEM_USER_ID,
     ip?: string,
     ua?: string,
   ) {
-    const usuario = await this.prisma.usuario.findUnique({ where: { id } });
+    const numericId = requireUserId(id, 'usuario');
+    const usuario = await this.prisma.usuario.findUnique({
+      where: { id: numericId },
+      include: { rolInfo: { select: { id: true, codigo: true } } },
+    });
+    if (!usuario) {
+      throw new NotFoundException(`Usuario con ID '${id}' no encontrado`);
+    }
+
+    const defaultPasswordHash = await bcrypt.hash('123456', 10);
+
+    await this.prisma.usuario.update({
+      where: { id: numericId },
+      data: {
+        passwordHash: defaultPasswordHash,
+        debeCambiarPassword: true,
+      },
+    });
+
+    // Revocar tokens anteriores por seguridad
+    await this.prisma.refreshToken.updateMany({
+      where: { userId: numericId, revoked: false },
+      data: { revoked: true },
+    });
+
+    await this.auditService.log({
+      userId: currentUserId,
+      action: 'RESET_PASSWORD',
+      entity: 'usuario',
+      entityId: String(numericId),
+      changes: {
+        password: { old: '***', new: '123456 (temporal)' },
+        debeCambiarPassword: { old: usuario.debeCambiarPassword, new: true },
+      },
+      ipAddress: ip,
+      userAgent: ua,
+    });
+
+    return {
+      message: `Contraseña de '${usuario.username}' restablecida a '123456'. Se exigirá cambio obligatorio en su próximo inicio de sesión.`,
+      tempPassword: '123456',
+      debeCambiarPassword: true,
+    };
+  }
+
+  async toggleEstado(
+    id: string | number,
+    currentUserId: string | number = PORTAL_COLEGIADOS_SYSTEM_USER_ID,
+    ip?: string,
+    ua?: string,
+  ) {
+    const numericId = requireUserId(id, 'usuario');
+    const usuario = await this.prisma.usuario.findUnique({
+      where: { id: numericId },
+      include: { rolInfo: { select: { id: true, codigo: true } } },
+    });
     if (!usuario) {
       throw new NotFoundException(`Usuario con ID '${id}' no encontrado`);
     }
@@ -321,14 +492,14 @@ export class UsuariosService {
     const nuevoEstado = !usuario.activo;
 
     const updated = await this.prisma.usuario.update({
-      where: { id },
+      where: { id: numericId },
       data: { activo: nuevoEstado },
-      include: { rolInfo: true },
+      include: { rolInfo: true, local: this.localInclude },
     });
 
     if (!nuevoEstado) {
       await this.prisma.refreshToken.updateMany({
-        where: { userId: id, revoked: false },
+        where: { userId: numericId, revoked: false },
         data: { revoked: true },
       });
     }
@@ -337,7 +508,7 @@ export class UsuariosService {
       userId: currentUserId,
       action: 'UPDATE',
       entity: 'usuario',
-      entityId: id,
+      entityId: String(numericId),
       changes: {
         activo: { old: usuario.activo, new: nuevoEstado },
       },
@@ -349,13 +520,18 @@ export class UsuariosService {
   }
 
   async remove(
-    id: string,
-    currentUserId: string = '00000000-0000-0000-0000-000000000001',
+    id: string | number,
+    currentUserId: string | number = PORTAL_COLEGIADOS_SYSTEM_USER_ID,
     ip?: string,
     ua?: string,
   ) {
+    const numericId = requireUserId(id, 'usuario');
+    if (Number(currentUserId) === numericId) {
+      throw new BadRequestException('No puede eliminar su propio usuario en sesión');
+    }
+
     const usuario = await this.prisma.usuario.findUnique({
-      where: { id },
+      where: { id: numericId },
       include: {
         _count: {
           select: {
@@ -375,20 +551,34 @@ export class UsuariosService {
       throw new BadRequestException('No se puede eliminar al administrador principal');
     }
 
+    // Verificar también movimientos en auditoría, distintivos y almacén
+    let movimientosExtra = 0;
+    try {
+      const extraRows = await this.prisma.$queryRaw<any[]>`
+        SELECT
+          (SELECT COUNT(*) FROM dbo.audit_logs WHERE user_id = ${numericId}) +
+          (SELECT COUNT(*) FROM dbo.distintivo_entregas WHERE entregado_por = ${numericId} OR anulado_por = ${numericId}) +
+          (SELECT COUNT(*) FROM dbo.almacen_movimientos WHERE usuario_id = ${numericId}) AS total
+      `;
+      movimientosExtra = Number(extraRows?.[0]?.total || 0);
+    } catch {
+      movimientosExtra = 0;
+    }
+
     const totalRelations =
       usuario._count.beneficiosCreados +
       usuario._count.solicitudesResueltas +
-      usuario._count.pagosRegistrados;
+      usuario._count.pagosRegistrados +
+      movimientosExtra;
 
-    if (totalRelations > 0) {
-      // Si tiene relaciones históricas, desactivar la cuenta en lugar de borrarla físicamente
+    const desactivarPorHistorial = async () => {
       await this.prisma.usuario.update({
-        where: { id },
+        where: { id: numericId },
         data: { activo: false },
       });
 
       await this.prisma.refreshToken.updateMany({
-        where: { userId: id, revoked: false },
+        where: { userId: numericId, revoked: false },
         data: { revoked: true },
       });
 
@@ -396,27 +586,35 @@ export class UsuariosService {
         userId: currentUserId,
         action: 'DEACTIVATE_USER',
         entity: 'usuario',
-        entityId: id,
+        entityId: String(numericId),
         changes: { activo: { old: true, new: false } },
         ipAddress: ip,
         userAgent: ua,
       });
 
       return {
-        message: 'El usuario tiene registros históricos asociados; la cuenta fue desactivada en lugar de eliminarse para preservar la integridad de datos.',
+        message: 'El usuario tiene movimientos o registros históricos asociados; la cuenta fue desactivada en lugar de eliminarse para preservar la integridad de datos.',
         deactivated: true,
       };
+    };
+
+    if (totalRelations > 0) {
+      return desactivarPorHistorial();
     }
 
-    // Si no tiene registros vinculados, eliminar físicamente
-    await this.prisma.refreshToken.deleteMany({ where: { userId: id } });
-    await this.prisma.usuario.delete({ where: { id } });
+    // Si no tiene registros vinculados, eliminar físicamente (con respaldo ante cualquier FK)
+    try {
+      await this.prisma.refreshToken.deleteMany({ where: { userId: numericId } });
+      await this.prisma.usuario.delete({ where: { id: numericId } });
+    } catch {
+      return desactivarPorHistorial();
+    }
 
     await this.auditService.log({
       userId: currentUserId,
       action: 'DELETE',
       entity: 'usuario',
-      entityId: id,
+      entityId: String(numericId),
       changes: {
         username: { old: usuario.username, new: null },
       },

@@ -12,10 +12,22 @@ interface AuditLog {
   action: 'CREATE' | 'UPDATE' | 'DELETE';
   entity: string;
   entityId: string;
+  shortEntityId?: string;
+  shortId?: string;
   changesJson: string | null;
   ipAddress: string | null;
   userAgent: string | null;
   createdAt: string;
+}
+
+function formatSimpleId(id: string | null | undefined): string {
+  if (!id) return '-';
+  const clean = id.trim();
+  if (clean.length > 8 && (clean.includes('-') || clean.length > 12)) {
+    const part = clean.split('-')[0] || clean.slice(0, 8);
+    return `#${part.toUpperCase()}`;
+  }
+  return clean.startsWith('#') ? clean : `#${clean}`;
 }
 
 interface AuditMeta {
@@ -380,8 +392,13 @@ export default function AuditoriaPage() {
                       <td className="px-4 py-3 whitespace-nowrap font-medium text-slate-700">
                         {log.entity}
                       </td>
-                      <td className="px-4 py-3 whitespace-nowrap text-xs font-mono" style={{ color: '#64748B' }}>
-                        {log.entityId}
+                      <td className="px-4 py-3 whitespace-nowrap text-xs font-mono">
+                        <span
+                          className="inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-bold border border-slate-200 cursor-help transition-colors hover:bg-slate-200 shadow-xs"
+                          title={`ID completo: ${log.entityId}`}
+                        >
+                          {log.shortEntityId || formatSimpleId(log.entityId)}
+                        </span>
                       </td>
                       <td className="px-4 py-3">
                         {log.changesJson ? (
@@ -424,7 +441,7 @@ export default function AuditoriaPage() {
                         className="text-xs font-medium mt-0.5 shrink-0"
                         style={{ color: '#64748B' }}
                       >
-                        Cambios ({log.entity} - {log.entityId}):
+                        Cambios ({log.entity} - {log.shortEntityId || formatSimpleId(log.entityId)}):
                       </span>
                       <pre
                         className="text-xs rounded-md p-3 overflow-x-auto flex-1 max-h-48"

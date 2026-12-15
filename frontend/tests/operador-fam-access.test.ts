@@ -6,7 +6,7 @@ describe('Acceso de Módulos - OPERADOR_FAM', () => {
     localStorage.clear();
   });
 
-  it('OPERADOR_FAM no tiene acceso al módulo dashboard', () => {
+  it('OPERADOR_FAM no tiene acceso al módulo dashboard pero sí al módulo FAM y submódulos', () => {
     localStorage.setItem(
       'user',
       JSON.stringify({
@@ -17,7 +17,10 @@ describe('Acceso de Módulos - OPERADOR_FAM', () => {
       }),
     );
 
+    // No debe acceder al dashboard principal
     expect(hasModuleAccess('dashboard')).toBe(false);
+    // Debe acceder al módulo FAM (donde reside el Dashboard FAM)
+    expect(hasModuleAccess('fam')).toBe(true);
   });
 
   it('OPERADOR_FAM tiene acceso directo a sus módulos correspondientes', () => {

@@ -83,7 +83,28 @@ export interface DetalleExpediente {
   montoTotalAsignado?: number;
   montoMinimoNormativo?: number;
   auditoriasBeneficiarios?: any[];
+  depositos?: any[];
   historialBeneficios: HistorialBeneficio[];
+}
+
+function canonicalTipo(tipo?: string | null): string {
+  if (!tipo) return '';
+  const t = String(tipo).trim().toUpperCase();
+  if (t === 'INCAPACIDAD' || t === 'ACCIDENTE_GRAVE' || t === 'ACC_GRAVE') return 'ACCIDENTE_GRAVE';
+  if (t === 'ENF_TERMINAL' || t === 'ENFERMEDAD_TERMINAL') return 'ENF_TERMINAL';
+  if (t === 'FALLECIMIENTO') return 'FALLECIMIENTO';
+  if (t.includes('COVID')) return 'COVID_19';
+  return t;
+}
+
+function beneficiarioRecibio(estadoExp: string, depositos: any[], b: BeneficiarioVinculado): boolean {
+  if (estadoExp === 'PAGADA') return true;
+  if (!depositos || depositos.length === 0) return false;
+  return depositos.some(
+    (d: any) =>
+      (d.beneficiarioId === b.id || (d.dniBeneficiario && d.dniBeneficiario === b.dni)) &&
+      (d.tieneComprobante || Boolean(d.fechaPago) || Number(d.monto) > 0)
+  );
 }
 
 const MONTOS_BASE: Record<string, number> = {
@@ -411,57 +432,93 @@ export default function DetalleExpedienteModal({ id, onClose, onDelete }: { id: 
   const calcFilasMontos = () => {
     if (!detalle) return [];
     const tipoActual = detalle.tipoBeneficio?.codigo || '';
-    const covidTotal = detalle.covidMontoTotal || 0;
+    const covidTotal = Number(detalle.covidMontoTotal || 0);
 
-    // Asegurar que el expediente actual esté reflejado si está pagado o con orden de pago / documentos
-    const listaHistorial = [...(detalle.historialBeneficios || [])];
+    // 1. Calcular el monto efectivamente recibido para el expediente actual
+    const depositosList = (detalle.depositos || []) as any[];
+    const benefList = (detalle.beneficiariosVinculados || []) as BeneficiarioVinculado[];
+
+    const sumaDepositos = depositosList.reduce((acc, d) => acc + (Number(d.monto) || 0), 0);
+    const sumaRecibidoBeneficiarios = benefList
+      .filter((b) => beneficiarioRecibio(detalle.estado, depositosList, b))
+      .reduce((acc, b) => {
+        const dep = depositosList.find((d) => d.beneficiarioId === b.id || (d.dniBeneficiario && d.dniBeneficiario === b.dni));
+        if (dep && Number(dep.monto) > 0) return acc + Number(dep.monto);
+        const pct = Number(b.porcentajeAsignado) || (100 / (benefList.length || 1));
+        const totalExp = Number(detalle.montoFinal ?? detalle.monto) || 0;
+        return acc + (pct / 100) * totalExp;
+      }, 0);
+
+    const montoNominal = Number(detalle.montoFinal ?? detalle.monto) || 0;
+    const montoRecibidoActual = detalle.estado === 'PAGADA'
+      ? Math.max(montoNominal, sumaDepositos, sumaRecibidoBeneficiarios)
+      : Math.max(sumaDepositos, sumaRecibidoBeneficiarios);
+
     const tieneOrdenPagoActual = Boolean(
       detalle.documentosDisponibles?.ordenPago ||
-      detalle.beneficiariosVinculados?.some((b: any) => b.tieneOrdenPago) ||
-      (detalle as any).depositos?.some((d: any) => d.tieneComprobante || d.fechaPago)
+      benefList.some((b) => b.tieneOrdenPago) ||
+      depositosList.some((d) => d.tieneComprobante || d.fechaPago)
     );
     const tieneMemorandoActual = Boolean(detalle.documentosDisponibles?.memorando);
     const tieneCartaActual = Boolean(detalle.documentosDisponibles?.cartaRemision);
-    const procesoFinalizado = detalle.estado === 'PAGADA' || tieneOrdenPagoActual || (tieneOrdenPagoActual && tieneMemorandoActual && tieneCartaActual);
+    const procesoFinalizado = detalle.estado === 'PAGADA' || montoRecibidoActual > 0 || tieneOrdenPagoActual || (tieneOrdenPagoActual && tieneMemorandoActual && tieneCartaActual);
 
-    const montoActual = Number(detalle.montoFinal ?? detalle.monto) || 0;
+    // Asegurar que el expediente actual esté reflejado si está pagado o con orden de pago / documentos
+    const listaHistorial = [...(detalle.historialBeneficios || [])];
     const idxActual = listaHistorial.findIndex((h) => h.id === detalle.id);
 
     if (idxActual >= 0) {
       listaHistorial[idxActual] = {
         ...listaHistorial[idxActual],
-        monto: montoActual,
-        montoFinal: montoActual,
-        estado: procesoFinalizado ? 'PAGADA' : listaHistorial[idxActual].estado,
+        tipo: listaHistorial[idxActual].tipo || tipoActual,
+        monto: montoRecibidoActual > 0 ? montoRecibidoActual : montoNominal,
+        montoFinal: montoRecibidoActual > 0 ? montoRecibidoActual : montoNominal,
+        estado: (procesoFinalizado || montoRecibidoActual > 0) ? 'PAGADA' : listaHistorial[idxActual].estado,
       };
-    } else if (procesoFinalizado || detalle.estado === 'APROBADA') {
+    } else {
       listaHistorial.push({
         id: detalle.id,
         tipo: tipoActual,
         tipoNombre: detalle.tipoBeneficio?.nombre || tipoActual,
-        monto: montoActual,
+        monto: montoRecibidoActual > 0 ? montoRecibidoActual : montoNominal,
         descuentoCovid: Number(detalle.descuentoCovid || 0),
-        montoFinal: montoActual,
+        montoFinal: montoRecibidoActual > 0 ? montoRecibidoActual : montoNominal,
         fecha: detalle.fechaSolicitud,
         fechaPago: detalle.fechaPago || new Date().toISOString(),
         expediente: detalle.expedienteNumero || '',
         solicitanteNombre: detalle.solicitanteNombre,
         solicitanteDni: detalle.solicitanteDni,
-        estado: procesoFinalizado ? 'PAGADA' : detalle.estado,
+        estado: (procesoFinalizado || montoRecibidoActual > 0 || detalle.estado === 'APROBADA') ? 'PAGADA' : detalle.estado,
         esActual: true,
       });
     }
 
     const filas = Object.entries(MONTOS_BASE).map(([codigo, base]) => {
-      const historiales = listaHistorial.filter(
-        (h) => h.tipo === codigo && (h.estado === 'PAGADA' || h.estado === 'APROBADA' || (h.id === detalle.id && procesoFinalizado))
-      );
-      const recibidoBruto = historiales.reduce((sum, h) => sum + (Number(h.montoFinal ?? h.monto) || 0), 0);
-      const descuento = codigo === 'ENF_TERMINAL' ? covidTotal : 0;
-      const baseNeto = base - descuento;
-      const recibido = Math.min(recibidoBruto, Math.max(0, baseNeto));
+      const canonCodigo = canonicalTipo(codigo);
+      const historiales = listaHistorial.filter((h) => {
+        const mismoTipo = canonicalTipo(h.tipo) === canonCodigo;
+        if (!mismoTipo) return false;
+        const esEsteExp = h.id === detalle.id || h.esActual;
+        if (esEsteExp) {
+          return montoRecibidoActual > 0 || procesoFinalizado || h.estado === 'PAGADA' || h.estado === 'APROBADA';
+        }
+        return h.estado === 'PAGADA' || h.estado === 'APROBADA' || Boolean(h.fechaPago);
+      });
+
+      const recibidoBruto = historiales.reduce((sum, h) => {
+        const esEsteExp = h.id === detalle.id || h.esActual;
+        if (esEsteExp && montoRecibidoActual > 0) {
+          return sum + montoRecibidoActual;
+        }
+        return sum + (Number(h.montoFinal ?? h.monto) || 0);
+      }, 0);
+
+      const descuento = canonCodigo === 'ENF_TERMINAL' ? covidTotal : 0;
+      const baseNeto = Math.max(0, base - descuento);
+      const recibido = Math.min(recibidoBruto, baseNeto);
       const porRecibir = Math.max(0, baseNeto - recibido);
-      const esActual = historiales.some((h) => h.esActual || h.id === detalle.id);
+      const esActual = canonicalTipo(tipoActual) === canonCodigo;
+
       return {
         codigo,
         label: MONTOS_LABEL[codigo] || codigo,
@@ -474,24 +531,42 @@ export default function DetalleExpedienteModal({ id, onClose, onDelete }: { id: 
         esActual,
         historial: historiales,
         expedientes: historiales.map((h) => h.expediente).filter(Boolean),
-        estado: historiales.length > 0 ? (recibido >= baseNeto ? 'COMPLETO' : 'PARCIAL') : 'SIN_TRAMITE',
+        estado: historiales.length > 0
+          ? (recibido >= baseNeto && baseNeto > 0 ? 'COMPLETO' : recibido > 0 ? 'PARCIAL' : 'PENDIENTE')
+          : 'SIN_TRAMITE',
       };
     });
+
+    const historialesCovid = listaHistorial.filter((h) => canonicalTipo(h.tipo) === 'COVID_19');
+    const covidRecibido = Math.max(
+      covidTotal,
+      canonicalTipo(tipoActual) === 'COVID_19' ? montoRecibidoActual : 0,
+      historialesCovid.reduce((sum, h) => sum + (Number(h.montoFinal ?? h.monto) || 0), 0)
+    );
 
     filas.push({
       codigo: 'COVID_19',
       label: 'COVID-19 (Pandemia)',
       base: 0,
-      recibidoBruto: covidTotal,
-      recibido: covidTotal,
+      recibidoBruto: covidRecibido,
+      recibido: covidRecibido,
       descuento: 0,
       baseNeto: 0,
       porRecibir: 0,
-      esActual: tipoActual === 'COVID_19',
-      historial: listaHistorial.filter((h) => h.tipo === 'COVID_19'),
-      expedientes: listaHistorial.filter((h) => h.tipo === 'COVID_19').map((h) => h.expediente).filter(Boolean),
-      estado: covidTotal > 0 ? 'RECIBIDO' : 'SIN_REGISTRO',
+      esActual: canonicalTipo(tipoActual) === 'COVID_19',
+      historial: historialesCovid,
+      expedientes: historialesCovid.map((h) => h.expediente).filter(Boolean),
+      estado: covidRecibido > 0 ? 'RECIBIDO' : 'SIN_REGISTRO',
     });
+
+    const fallecimientoPagado = filas.some((f) => f.codigo === 'FALLECIMIENTO' && f.recibido > 0);
+    if (fallecimientoPagado) {
+      filas.forEach((f) => {
+        if (f.codigo !== 'FALLECIMIENTO') {
+          f.porRecibir = 0;
+        }
+      });
+    }
 
     return filas;
   };

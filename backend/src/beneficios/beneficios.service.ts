@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CrearBeneficioDto, ActualizarBeneficioDto } from './dto/beneficio.dto';
+import { parseUserId } from '../common/utils/user-id.util';
 
 @Injectable()
 export class BeneficiosService {
@@ -19,7 +20,7 @@ export class BeneficiosService {
         montoBase: dto.montoBase,
         moneda: dto.moneda || 'PEN',
         requiereJunta: dto.requiereJunta || false,
-        createdBy: userId,
+        createdBy: parseUserId(userId),
       },
     });
   }

@@ -4,10 +4,10 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 export class CreateRolDto {
   @ApiProperty({ example: 'CAJERO_PRINCIPAL' })
   @IsString()
-  @MinLength(2, { message: 'El identificador del rol debe tener al menos 2 caracteres' })
+  @MinLength(2, { message: 'El código del rol debe tener al menos 2 caracteres' })
   @MaxLength(50)
   @Matches(/^[A-Z0-9_-]+$/, { message: 'El código del rol solo debe contener mayúsculas, números, guiones y guiones bajos (ej. OPERADOR_CAJA)' })
-  id: string;
+  codigo: string;
 
   @ApiProperty({ example: 'Cajero Principal' })
   @IsString()

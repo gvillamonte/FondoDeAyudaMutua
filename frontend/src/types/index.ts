@@ -1,5 +1,5 @@
 export interface User {
-  id: string;
+  id: number | string;
   username: string;
   email: string;
   nombreCompleto: string;
@@ -7,10 +7,16 @@ export interface User {
   modulos?: string[];
   activo?: boolean;
   debeCambiarPassword?: boolean;
+  localId?: number | null;
+  localCodigo?: string | null;
+  localNombre?: string | null;
+  almacenId?: number | null;
+  almacenNombre?: string | null;
 }
 
 export interface Rol {
-  id: string;
+  id: number;
+  codigo: string;
   nombre: string;
   descripcion?: string | null;
   modulos: string[];
@@ -29,7 +35,7 @@ export interface ModuloSistema {
 }
 
 export interface UsuarioAdmin {
-  id: string;
+  id: number | string;
   username: string;
   email: string;
   nombreCompleto: string;
@@ -40,6 +46,11 @@ export interface UsuarioAdmin {
   ultimoAcceso?: string | null;
   createdAt: string;
   modulos?: string[];
+  localId?: number | null;
+  localCodigo?: string | null;
+  localNombre?: string | null;
+  almacenId?: number | null;
+  almacenNombre?: string | null;
 }
 
 export interface ApiResponse<T> {

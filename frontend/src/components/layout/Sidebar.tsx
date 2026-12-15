@@ -28,12 +28,15 @@ const menuItems: MenuItem[] = [
   {
     id: 'colegiados',
     label: 'Colegiados',
-    href: '/dashboard/colegiados',
     icon: (
       <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
       </svg>
     ),
+    children: [
+      { label: 'Consulta de Colegiados', href: '/dashboard/colegiados' },
+      { label: 'Reporte de Padrón', href: '/dashboard/colegiados/reporte' },
+    ],
   },
   {
     id: 'actualizacion-datos',
@@ -94,6 +97,7 @@ const menuItems: MenuItem[] = [
     ),
     children: [
       { label: 'Fraccionamiento Deuda', href: '/dashboard/tesoreria/fraccionamiento-deuda' },
+      { label: 'Lista de Fraccionamientos', href: '/dashboard/tesoreria/fraccionamientos' },
     ],
   },
   {
@@ -105,13 +109,44 @@ const menuItems: MenuItem[] = [
       </svg>
     ),
     children: [
-      { label: 'Beneficiarios', href: '/dashboard/fam' },
+      { label: 'Dashboard FAM', href: '/dashboard/fam' },
+      { label: 'Beneficiarios', href: '/dashboard/fam?tab=beneficiarios' },
       { label: 'Registro', href: '/dashboard/fam/registro' },
       { label: 'Carga Masiva', href: '/dashboard/fam/carga-masiva' },
       { label: 'Expedientes de Beneficio', href: '/dashboard/fam/expedientes' },
       { label: 'Configuración SLA', href: '/dashboard/fam/config-sla' },
       { label: 'Ayuda COVID', href: '/dashboard/fam/covid' },
       { label: 'Pagos Estimados', href: '/dashboard/fam/pagos-estimados' },
+    ],
+  },
+  {
+    id: 'almacen',
+    label: 'Almacén',
+    icon: (
+      <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+      </svg>
+    ),
+    children: [
+      { label: 'Productos', href: '/dashboard/almacen/productos' },
+      { label: 'Almacenes', href: '/dashboard/almacen/almacenes' },
+      { label: 'Ingresos', href: '/dashboard/almacen/ingresos' },
+      { label: 'Transferencias', href: '/dashboard/almacen/transferencias' },
+      { label: 'Mermas', href: '/dashboard/almacen/mermas' },
+      { label: 'Kardex', href: '/dashboard/almacen/kardex' },
+    ],
+  },
+  {
+    id: 'distintivo',
+    label: 'Distintivo',
+    icon: (
+      <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z" />
+      </svg>
+    ),
+    children: [
+      { label: 'Validar y Entregar', href: '/dashboard/distintivo' },
+      { label: 'Entregas Realizadas', href: '/dashboard/distintivo/entregas' },
     ],
   },
   {
@@ -143,6 +178,8 @@ const menuItems: MenuItem[] = [
       { label: 'Monedas', href: '/dashboard/configuraciones/monedas' },
       { label: 'Memorándums', href: '/dashboard/configuraciones/memorandos' },
       { label: 'Cartas', href: '/dashboard/configuraciones/cartas' },
+      { label: 'Locales', href: '/dashboard/configuraciones/locales' },
+      { label: 'Huellero y Firma por Sede', href: '/dashboard/configuraciones/huellero' },
     ],
   },
   {
@@ -203,13 +240,24 @@ export default function Sidebar({
         const res = await api.get('/auth/me');
         if (res.data) {
           setRol(res.data.rol || null);
+          const current = stored ? JSON.parse(stored) : {};
+          const prevLocalId = current.localId ?? null;
+          const nextLocalId = res.data.localId ?? null;
+          const prevLocalNombre = current.localNombre ?? null;
+          const nextLocalNombre = res.data.localNombre ?? null;
           if (Array.isArray(res.data.modulos)) {
             setModulos(res.data.modulos);
-            // Actualizar localStorage para mantener consistencia
-            const current = stored ? JSON.parse(stored) : {};
-            current.rol = res.data.rol;
             current.modulos = res.data.modulos;
-            localStorage.setItem('user', JSON.stringify(current));
+          }
+          current.rol = res.data.rol;
+          current.localId = nextLocalId;
+          current.localCodigo = res.data.localCodigo ?? null;
+          current.localNombre = nextLocalNombre;
+          current.almacenId = res.data.almacenId ?? null;
+          current.almacenNombre = res.data.almacenNombre ?? null;
+          localStorage.setItem('user', JSON.stringify(current));
+          if (prevLocalId !== nextLocalId || prevLocalNombre !== nextLocalNombre) {
+            window.dispatchEvent(new CustomEvent('auth-updated'));
           }
         }
       }
@@ -230,7 +278,12 @@ export default function Sidebar({
 
   // Auto-expandir el grupo de la ruta activa cuando no está colapsado
   useEffect(() => {
-    const grupo = menuItems.find((item) => item.children?.some((c) => c.href === pathname));
+    const grupo = menuItems.find((item) =>
+      item.children?.some((c) => {
+        const cleanHref = c.href.split('?')[0];
+        return pathname === cleanHref || (cleanHref !== '/dashboard' && pathname.startsWith(`${cleanHref}/`));
+      }),
+    );
     if (grupo && !collapsed) {
       setOpenGroups((prev) => (prev.includes(grupo.label) ? prev : [...prev, grupo.label]));
     }
@@ -243,22 +296,34 @@ export default function Sidebar({
       return menuItems;
     }
 
-    // Base de ítems: OPERADOR_FAM no ve el Dashboard principal
+    // Base de ítems: OPERADOR_FAM ve el Dashboard FAM apuntando a /dashboard/fam en vez del Dashboard principal
     let baseItems = menuItems;
     if (rol === 'OPERADOR_FAM') {
-      baseItems = baseItems.filter((item) => item.id !== 'dashboard');
+      baseItems = baseItems.map((item) => {
+        if (item.id === 'dashboard') {
+          return {
+            ...item,
+            id: 'dashboard-fam',
+            label: 'Dashboard FAM',
+            href: '/dashboard/fam',
+          };
+        }
+        return item;
+      });
     }
 
     // Si tiene lista de módulos configurada para su rol
     if (Array.isArray(modulos)) {
       return baseItems
         .filter((item) => {
+          if (item.id === 'dashboard-fam') return modulos.includes('fam');
           if (rol === 'OPERADOR_FAM' && item.id === 'dashboard') return false;
           if (modulos.includes(item.id)) return true;
           if (
             item.children?.some((c) => {
-              const pathId = c.href.replace('/dashboard/', '');
-              return modulos.includes(pathId) || modulos.includes(c.href);
+              const cleanHref = c.href.split('?')[0];
+              const pathId = cleanHref.replace('/dashboard/', '');
+              return modulos.includes(pathId) || modulos.includes(cleanHref);
             })
           ) {
             return true;
@@ -269,8 +334,9 @@ export default function Sidebar({
           if (!item.children) return item;
           if (modulos.includes(item.id)) return item;
           const filteredChildren = item.children.filter((c) => {
-            const pathId = c.href.replace('/dashboard/', '');
-            return modulos.includes(pathId) || modulos.includes(c.href);
+            const cleanHref = c.href.split('?')[0];
+            const pathId = cleanHref.replace('/dashboard/', '');
+            return modulos.includes(pathId) || modulos.includes(cleanHref);
           });
           return {
             ...item,
@@ -347,7 +413,10 @@ export default function Sidebar({
           // Opción con Submenú (Grupos)
           if (item.children) {
             const isGroupOpen = openGroups.includes(item.label);
-            const isChildActive = item.children.some((c) => pathname === c.href);
+            const isChildActive = item.children.some((c) => {
+              const cleanHref = c.href.split('?')[0];
+              return pathname === cleanHref;
+            });
 
             return (
               <div

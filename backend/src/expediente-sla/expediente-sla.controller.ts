@@ -13,7 +13,7 @@ export class ExpedienteSlaController {
   constructor(private slaService: ExpedienteSlaService) {}
 
   @Get('config')
-  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR')
+  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR', 'OPERADOR_FAM', 'SUPERVISOR_FAM')
   @ApiOperation({ summary: 'Listar configuraciones SLA' })
   async listarConfig(@Query('activos') activos?: string) {
     return this.slaService.listar(activos === 'true' ? true : activos === 'false' ? false : undefined);
@@ -41,14 +41,14 @@ export class ExpedienteSlaController {
   }
 
   @Get('dashboard')
-  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR')
+  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR', 'OPERADOR_FAM', 'SUPERVISOR_FAM')
   @ApiOperation({ summary: 'Resumen del dashboard de expedientes' })
   async getDashboard(@Req() req: any) {
     return this.slaService.getResumenDashboard(req.user.sub, req.user.rol);
   }
 
   @Get('trazabilidad/:expedienteId')
-  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR')
+  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR', 'OPERADOR_FAM', 'SUPERVISOR_FAM')
   @ApiOperation({ summary: 'Trazabilidad/historial de un expediente' })
   async getTrazabilidad(@Param('expedienteId') expedienteId: string) {
     return this.slaService.getTrazabilidad(expedienteId);

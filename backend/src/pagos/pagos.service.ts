@@ -4,6 +4,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { parseUserId, requireUserId } from '../common/utils/user-id.util';
 import {
   CrearSolicitudDto,
   RegistrarPagoDto,
@@ -119,7 +120,7 @@ export class PagosService {
       data: {
         estado: dto.estado,
         fechaResolucion: new Date(),
-        resueltoPor: userId,
+        resueltoPor: parseUserId(userId),
         montoSolicitado: dto.montoAprobado || solicitud.montoSolicitado,
         observaciones: dto.observaciones,
       },
@@ -176,7 +177,7 @@ export class PagosService {
           referenciaPago: dto.referenciaPago,
           notas: dto.notas,
           comprobanteUrl: dto.comprobanteUrl,
-          registradoPor: userId,
+          registradoPor: requireUserId(userId),
         },
         include: { metodoPago: true },
       });

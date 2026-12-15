@@ -91,18 +91,43 @@ const TYPE_CONFIG: Record<MessageType, { bg: string; border: string; icon: React
 export default function ConfirmCenterMessage() {
   const [messages, setMessages] = useState<ConfirmMessage[]>([]);
   const counterRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const dismissAll = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setMessages([]);
+  }, []);
 
   const addMessage = useCallback((type: MessageType, text: string, subtext?: string) => {
+    // El mensaje central en pantalla es exclusivamente para validaciones y advertencias del sistema
+    if (type === 'info') return;
+
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+
     const id = ++counterRef.current;
-    setMessages((msgs) => [...msgs, { id, type, text, subtext }]);
-    setTimeout(() => {
+    // Mostrar únicamente un mensaje central a la vez para evitar duplicados apilados
+    setMessages([{ id, type, text, subtext }]);
+    timerRef.current = setTimeout(() => {
       setMessages((msgs) => msgs.filter((m) => m.id !== id));
+      timerRef.current = null;
     }, 3500);
   }, []);
 
   useEffect(() => {
     globalShowMessage = addMessage;
-    return () => { globalShowMessage = null; };
+    return () => {
+      globalShowMessage = null;
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
   }, [addMessage]);
 
   if (messages.length === 0) return null;
@@ -115,7 +140,7 @@ export default function ConfirmCenterMessage() {
           return (
             <div
               key={msg.id}
-              onClick={() => setMessages((msgs) => msgs.filter((m) => m.id !== msg.id))}
+              onClick={dismissAll}
               className={`${cfg.bg} border-l-4 ${cfg.border} rounded-lg shadow-2xl px-6 py-4 flex items-center gap-4 min-w-[320px] max-w-[480px] animate-fadeIn cursor-pointer transition-transform hover:scale-[1.01]`}
               style={{ animation: 'fadeIn 0.2s ease-in' }}
               title="Click para cerrar"
@@ -129,7 +154,7 @@ export default function ConfirmCenterMessage() {
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setMessages((msgs) => msgs.filter((m) => m.id !== msg.id));
+                  dismissAll();
                 }}
                 className="text-slate-400 hover:text-slate-600 p-1 -mr-2 rounded transition-colors"
                 aria-label="Cerrar mensaje"

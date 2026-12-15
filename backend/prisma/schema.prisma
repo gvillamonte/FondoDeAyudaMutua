@@ -8,18 +8,19 @@ datasource db {
 }
 
 model Usuario {
-  id              String    @id @default(uuid()) @db.NVarChar(36)
+  id              Int       @id @default(autoincrement())
   username        String    @unique @db.VarChar(50)
   email           String    @unique @db.VarChar(255)
   passwordHash    String    @map("password_hash") @db.VarChar(255)
   nombreCompleto  String    @map("nombre_completo") @db.VarChar(200)
-  rol                  String    @db.VarChar(50)
+  rolId                Int       @map("rol_id")
   activo               Boolean   @default(true) @db.Bit
   ultimoAcceso         DateTime? @map("ultimo_acceso")
   debeCambiarPassword  Boolean   @default(false) @map("debe_cambiar_password") @db.Bit
   resetPasswordToken   String?   @map("reset_password_token") @db.VarChar(255)
   resetPasswordExpires DateTime? @map("reset_password_expires")
-  supervisorId         String?   @map("supervisor_id") @db.NVarChar(36)
+  supervisorId         Int?      @map("supervisor_id")
+  localId              Int?      @map("local_id")
   createdAt            DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 
@@ -27,15 +28,19 @@ model Usuario {
   beneficiosCreados        Beneficio[]             @relation("BeneficioCreatedBy")
   solicitudesResueltas     SolicitudBeneficio[]    @relation("SolicitudResueltoPor")
   pagosRegistrados         Pago[]                  @relation("PagoRegistradoPor")
-  rolInfo                  Rol?                    @relation(fields: [rol], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  rolInfo                  Rol                     @relation(fields: [rolId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   supervisor               Usuario?                @relation("SupervisionEquipo", fields: [supervisorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   supervisados             Usuario[]               @relation("SupervisionEquipo")
+  local                    Local?                  @relation(fields: [localId], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
+  @@index([rolId])
+  @@index([localId])
   @@map("usuarios")
 }
 
 model Rol {
-  id          String    @id @db.VarChar(50)
+  id          Int       @id @default(autoincrement())
+  codigo      String    @unique @db.VarChar(50)
   nombre      String    @db.VarChar(100)
   descripcion String?   @db.NVarChar(500)
   modulos     String    @default("[]") @db.NVarChar(max)
@@ -50,7 +55,7 @@ model Rol {
 
 model RefreshToken {
   id        String   @id @default(uuid()) @db.NVarChar(36)
-  userId    String   @map("user_id") @db.NVarChar(36)
+  userId    Int      @map("user_id")
   tokenHash String   @map("token_hash") @db.VarChar(255)
   expiresAt DateTime @map("expires_at")
   createdAt DateTime @default(now()) @map("created_at")
@@ -72,7 +77,7 @@ model Beneficio {
   moneda        String    @default("PEN") @db.VarChar(3)
   activo        Boolean   @default(true) @db.Bit
   requiereJunta Boolean   @default(false) @map("requiere_junta") @db.Bit
-  createdBy     String?   @map("created_by") @db.NVarChar(36)
+  createdBy     Int?      @map("created_by")
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
@@ -93,7 +98,7 @@ model SolicitudBeneficio {
   estado          String    @default("PENDIENTE") @db.VarChar(30)
   fechaSolicitud  DateTime  @default(now()) @map("fecha_solicitud")
   fechaResolucion DateTime? @map("fecha_resolucion")
-  resueltoPor     String?   @map("resuelto_por") @db.NVarChar(36)
+  resueltoPor     Int?      @map("resuelto_por")
   observaciones   String?   @db.NVarChar(1000)
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
@@ -118,7 +123,7 @@ model Pago {
   referenciaPago String?   @map("referencia_pago") @db.VarChar(100)
   fechaPago      DateTime  @default(now()) @map("fecha_pago")
   estado         String    @default("COMPLETADO") @db.VarChar(30)
-  registradoPor  String    @map("registrado_por") @db.NVarChar(36)
+  registradoPor  Int       @map("registrado_por")
   comprobanteUrl String?   @map("comprobante_url") @db.VarChar(500)
   notas          String?   @db.NVarChar(1000)
   createdAt      DateTime  @default(now()) @map("created_at")
@@ -138,7 +143,7 @@ model Pago {
 
 model AuditLog {
   id          String   @id @default(uuid()) @db.NVarChar(36)
-  userId      String   @map("user_id") @db.NVarChar(36)
+  userId      Int      @map("user_id")
   action      String   @db.VarChar(20)
   entity      String   @db.VarChar(50)
   entityId    String   @map("entity_id") @db.VarChar(100)
@@ -835,6 +840,777 @@ model ExpedienteBeneficiarioAudit {
   @@index([expedienteId])
   @@index([fecha])
   @@map("expediente_beneficiario_audit")
+}
+
+// ============= MÓDULO ALMACÉN: PRODUCTOS Y UNIDADES SUNAT (3FN) =============
+
+model SunatUnidadMedida {
+  id               Int      @id @default(autoincrement())
+  codigoSunat      String   @unique @map("codigo_sunat") @db.VarChar(10)
+  nombre           String   @db.NVarChar(100)
+  abreviatura      String   @db.VarChar(20)
+  permiteDecimales Boolean  @default(false) @map("permite_decimales") @db.Bit
+  familia          String   @default("CONTEO") @db.VarChar(20)
+  nivelJerarquia   Int      @default(1) @map("nivel_jerarquia")
+  esUnidadMinima   Boolean  @default(false) @map("es_unidad_minima") @db.Bit
+  activo           Boolean  @default(true) @db.Bit
+  createdAt        DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  productosBase    AlmacenProducto[]       @relation("ProductoUnidadBase")
+  productoUnidades AlmacenProductoUnidad[]
+  movimientos      AlmacenMovimiento[]
+  mermas           AlmacenMerma[]
+  ingresoDetalles  AlmacenIngresoDetalle[]
+  transferenciaDetalles AlmacenTransferenciaDetalle[]
+
+  @@index([activo, nombre])
+  @@index([familia, nivelJerarquia, activo])
+  @@map("sunat_unidades_medida")
+}
+
+model AlmacenCategoria {
+  id          Int      @id @default(autoincrement())
+  codigo      String   @unique @db.VarChar(20)
+  nombre      String   @unique @db.NVarChar(120)
+  descripcion String?  @db.NVarChar(500)
+  activo      Boolean  @default(true) @db.Bit
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  productos   AlmacenProducto[]
+  combos      AlmacenCombo[]
+
+  @@index([activo, nombre])
+  @@map("almacen_categorias")
+}
+
+model AlmacenSecuencia {
+  id                  Int      @id @default(autoincrement())
+  clave               String   @unique @db.VarChar(30)
+  prefijo             String   @db.VarChar(10)
+  ultimoNumero        Int      @default(0) @map("ultimo_numero")
+  longitudCorrelativo Int      @default(6) @map("longitud_correlativo")
+  createdAt           DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  @@map("almacen_secuencias")
+}
+
+model AlmacenProducto {
+  id             Int       @id @default(autoincrement())
+  codigo         String    @unique @db.VarChar(30)
+  codigoBarras   String    @unique @map("codigo_barras") @db.VarChar(50)
+  nombre         String    @db.NVarChar(200)
+  descripcion    String?   @db.NVarChar(1000)
+  categoriaId    Int       @map("categoria_id")
+  unidadBaseId   Int       @map("unidad_base_id")
+  usaStock       Boolean   @default(true) @map("usa_stock") @db.Bit
+  stockMinimo    Decimal   @default(0) @map("stock_minimo") @db.Decimal(14, 4)
+  activo         Boolean   @default(true) @db.Bit
+  motivoBaja     String?   @map("motivo_baja") @db.NVarChar(500)
+  fechaBaja      DateTime? @map("fecha_baja") @db.DateTime2
+  dadoDeBajaPor  Int?      @map("dado_de_baja_por")
+  creadoPor      Int?      @map("creado_por")
+  actualizadoPor Int?      @map("actualizado_por")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.DateTime2
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.DateTime2
+
+  categoria      AlmacenCategoria        @relation(fields: [categoriaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  unidadBase     SunatUnidadMedida       @relation("ProductoUnidadBase", fields: [unidadBaseId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  unidades       AlmacenProductoUnidad[]
+  stocks         AlmacenStock[]
+  movimientos    AlmacenMovimiento[]
+  mermas         AlmacenMerma[]
+  ingresoDetalles AlmacenIngresoDetalle[]
+  transferenciaDetalles AlmacenTransferenciaDetalle[]
+  comboComponentes AlmacenComboComponente[]
+
+  @@index([nombre])
+  @@index([categoriaId])
+  @@index([unidadBaseId])
+  @@index([activo, createdAt])
+  @@map("almacen_productos")
+}
+
+model AlmacenProductoUnidad {
+  id                       Int      @id @default(autoincrement())
+  productoId               Int      @map("producto_id")
+  unidadMedidaId           Int      @map("unidad_medida_id")
+  nivelOrden               Int      @default(1) @map("nivel_orden")
+  unidadInferiorId         Int?     @map("unidad_inferior_id")
+  cantidadPorInferior      Decimal  @default(1) @map("cantidad_por_inferior") @db.Decimal(14, 4)
+  factorConversion         Decimal  @map("factor_conversion") @db.Decimal(14, 4)
+  esUnidadBase             Boolean  @default(false) @map("es_unidad_base") @db.Bit
+  esUnidadCompra           Boolean  @default(false) @map("es_unidad_compra") @db.Bit
+  esUnidadVenta            Boolean  @default(false) @map("es_unidad_venta") @db.Bit
+  precioCompraRef          Decimal? @map("precio_compra_ref") @db.Decimal(12, 2)
+  precioVentaRef           Decimal? @map("precio_venta_ref") @db.Decimal(12, 2)
+  codigoBarrasPresentacion String?  @map("codigo_barras_presentacion") @db.VarChar(50)
+  activo                   Boolean  @default(true) @db.Bit
+  createdAt                DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt                DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  producto                 AlmacenProducto         @relation(fields: [productoId], references: [id], onDelete: Cascade)
+  unidadMedida             SunatUnidadMedida       @relation(fields: [unidadMedidaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  unidadInferior           AlmacenProductoUnidad?  @relation("CadenaUnidades", fields: [unidadInferiorId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  unidadesSuperiores       AlmacenProductoUnidad[] @relation("CadenaUnidades")
+
+  @@unique([productoId, unidadMedidaId])
+  @@index([productoId, activo])
+  @@index([unidadMedidaId])
+  @@map("almacen_producto_unidades")
+}
+
+// ============= MÓDULO ALMACÉN: STOCK, KARDEX Y MERMAS (3FN) =============
+
+model AlmacenUbicacion {
+  id             Int      @id @default(autoincrement())
+  codigo         String   @unique @db.VarChar(20)
+  nombre         String   @unique @db.NVarChar(150)
+  tipo           String   @default("ALMACEN") @db.VarChar(20)
+  alcance        String   @default("SEDE_CUSCO") @db.VarChar(30)
+  direccion      String?  @db.NVarChar(300)
+  responsable    String?  @db.NVarChar(150)
+  activo         Boolean  @default(true) @db.Bit
+  actualizadoPor Int?     @map("actualizado_por")
+  createdAt      DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  stocks         AlmacenStock[]
+  movimientos    AlmacenMovimiento[]
+  mermas         AlmacenMerma[]
+  ingresos       AlmacenIngreso[]
+  direcciones    AlmacenUbicacionDireccion[]
+  historial      AlmacenUbicacionHistorial[]
+  localesAsignados Local[]
+  transferenciasOrigen  AlmacenTransferencia[] @relation("TransferenciaOrigen")
+  transferenciasDestino AlmacenTransferencia[] @relation("TransferenciaDestino")
+
+  @@index([activo, nombre])
+  @@map("almacen_ubicaciones")
+}
+
+model AlmacenUbicacionDireccion {
+  id           Int      @id @default(autoincrement())
+  ubicacionId  Int      @map("ubicacion_id")
+  etiqueta     String   @default("Principal") @db.NVarChar(80)
+  esPrincipal  Boolean  @default(false) @map("es_principal") @db.Bit
+  calle        String   @db.NVarChar(200)
+  numero       String   @db.VarChar(30)
+  interior     String?  @db.VarChar(50)
+  referencia   String?  @db.NVarChar(300)
+  distrito     String   @db.NVarChar(100)
+  provincia    String   @db.NVarChar(100)
+  pais         String   @default("Perú") @db.NVarChar(80)
+  codigoPostal String?  @map("codigo_postal") @db.VarChar(20)
+  activo       Boolean  @default(true) @db.Bit
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  ubicacion    AlmacenUbicacion @relation(fields: [ubicacionId], references: [id], onDelete: Cascade)
+
+  @@index([ubicacionId, activo, esPrincipal])
+  @@map("almacen_ubicacion_direcciones")
+}
+
+model AlmacenUbicacionHistorial {
+  id                    Int      @id @default(autoincrement())
+  ubicacionId           Int      @map("ubicacion_id")
+  accion                String   @db.VarChar(30)
+  usuarioId             Int?     @map("usuario_id")
+  valoresAnterioresJson String?  @map("valores_anteriores_json") @db.NVarChar(MAX)
+  valoresNuevosJson     String   @map("valores_nuevos_json") @db.NVarChar(MAX)
+  resumenCambio         String?  @map("resumen_cambio") @db.NVarChar(500)
+  ipAddress             String?  @map("ip_address") @db.VarChar(45)
+  createdAt             DateTime @default(now()) @map("created_at") @db.DateTime2
+
+  ubicacion             AlmacenUbicacion @relation(fields: [ubicacionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([ubicacionId, createdAt])
+  @@map("almacen_ubicacion_historial")
+}
+
+model AlmacenMotivoMerma {
+  id          Int      @id @default(autoincrement())
+  codigo      String   @unique @db.VarChar(30)
+  nombre      String   @unique @db.NVarChar(120)
+  descripcion String?  @db.NVarChar(400)
+  activo      Boolean  @default(true) @db.Bit
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  mermas      AlmacenMerma[]
+
+  @@map("almacen_motivos_merma")
+}
+
+model AlmacenStock {
+  id          Int      @id @default(autoincrement())
+  almacenId   Int      @map("almacen_id")
+  productoId  Int      @map("producto_id")
+  stockActual Decimal  @default(0) @map("stock_actual") @db.Decimal(14, 4)
+  createdAt   DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  almacen     AlmacenUbicacion @relation(fields: [almacenId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  producto    AlmacenProducto  @relation(fields: [productoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([almacenId, productoId])
+  @@index([productoId, almacenId])
+  @@map("almacen_stock")
+}
+
+model AlmacenMovimiento {
+  id                 Int      @id @default(autoincrement())
+  almacenId          Int      @map("almacen_id")
+  productoId         Int      @map("producto_id")
+  tipoMovimiento     String   @map("tipo_movimiento") @db.VarChar(30)
+  referenciaTipo     String?  @map("referencia_tipo") @db.VarChar(30)
+  referenciaId       Int?     @map("referencia_id")
+  unidadMedidaId     Int      @map("unidad_medida_id")
+  cantidadMovimiento Decimal  @map("cantidad_movimiento") @db.Decimal(14, 4)
+  factorConversion   Decimal  @map("factor_conversion") @db.Decimal(14, 4)
+  cantidadBase       Decimal  @map("cantidad_base") @db.Decimal(14, 4)
+  variacionStock     Decimal  @map("variacion_stock") @db.Decimal(14, 4)
+  stockAnterior      Decimal  @map("stock_anterior") @db.Decimal(14, 4)
+  stockPosterior     Decimal  @map("stock_posterior") @db.Decimal(14, 4)
+  observacion        String?  @db.NVarChar(1000)
+  usuarioId          Int?     @map("usuario_id")
+  createdAt          DateTime @default(now()) @map("created_at") @db.DateTime2
+
+  almacen            AlmacenUbicacion  @relation(fields: [almacenId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  producto           AlmacenProducto   @relation(fields: [productoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  unidadMedida       SunatUnidadMedida @relation(fields: [unidadMedidaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([productoId, almacenId, createdAt])
+  @@index([referenciaTipo, referenciaId])
+  @@map("almacen_movimientos")
+}
+
+model AlmacenMerma {
+  id                    Int       @id @default(autoincrement())
+  codigo                String    @unique @db.VarChar(30)
+  almacenId             Int       @map("almacen_id")
+  productoId            Int       @map("producto_id")
+  unidadMedidaId        Int       @map("unidad_medida_id")
+  motivoMermaId         Int       @map("motivo_merma_id")
+  cantidad              Decimal   @db.Decimal(14, 4)
+  factorConversion      Decimal   @map("factor_conversion") @db.Decimal(14, 4)
+  cantidadBase          Decimal   @map("cantidad_base") @db.Decimal(14, 4)
+  observacion           String    @db.NVarChar(1000)
+  estado                String    @default("BORRADOR") @db.VarChar(20)
+  fechaMerma            DateTime  @default(now()) @map("fecha_merma") @db.DateTime2
+  movimientoDescuentoId Int?      @map("movimiento_descuento_id")
+  movimientoReversionId Int?      @map("movimiento_reversion_id")
+  motivoAnulacion       String?   @map("motivo_anulacion") @db.NVarChar(500)
+  registradoPor         Int?      @map("registrado_por")
+  confirmadoPor         Int?      @map("confirmado_por")
+  confirmadoAt          DateTime? @map("confirmado_at") @db.DateTime2
+  anuladoPor            Int?      @map("anulado_por")
+  anuladoAt             DateTime? @map("anulado_at") @db.DateTime2
+  createdAt             DateTime  @default(now()) @map("created_at") @db.DateTime2
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.DateTime2
+
+  almacen               AlmacenUbicacion   @relation(fields: [almacenId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  producto              AlmacenProducto    @relation(fields: [productoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  unidadMedida          SunatUnidadMedida  @relation(fields: [unidadMedidaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  motivoMerma           AlmacenMotivoMerma @relation(fields: [motivoMermaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([estado, fechaMerma, almacenId, productoId])
+  @@index([motivoMermaId])
+  @@index([registradoPor])
+  @@map("almacen_mermas")
+}
+
+// ============= MÓDULO ALMACÉN: INGRESOS DE ALMACÉN (3FN) =============
+
+model AlmacenTipoIngreso {
+  id                Int      @id @default(autoincrement())
+  codigo            String   @unique @db.VarChar(30)
+  nombre            String   @unique @db.NVarChar(120)
+  requiereDocumento Boolean  @default(false) @map("requiere_documento") @db.Bit
+  descripcion       String?  @db.NVarChar(400)
+  activo            Boolean  @default(true) @db.Bit
+  createdAt         DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  ingresos          AlmacenIngreso[]
+
+  @@index([activo, id])
+  @@map("almacen_tipos_ingreso")
+}
+
+model AlmacenOrigenIngreso {
+  id              Int      @id @default(autoincrement())
+  codigo          String   @unique @db.VarChar(30)
+  nombre          String   @unique @db.NVarChar(120)
+  requiereEntidad Boolean  @default(false) @map("requiere_entidad") @db.Bit
+  descripcion     String?  @db.NVarChar(400)
+  activo          Boolean  @default(true) @db.Bit
+  createdAt       DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  ingresos        AlmacenIngreso[]
+
+  @@index([activo, id])
+  @@map("almacen_origenes_ingreso")
+}
+
+model AlmacenIngreso {
+  id                 Int       @id @default(autoincrement())
+  codigo             String    @unique @db.VarChar(30)
+  almacenId          Int       @map("almacen_id")
+  fechaRecepcion     DateTime  @default(now()) @map("fecha_recepcion") @db.DateTime2
+  recibidoPor        Int?      @map("recibido_por")
+  tipoIngresoId      Int       @map("tipo_ingreso_id")
+  origenIngresoId    Int       @map("origen_ingreso_id")
+  entidadOrigen      String?   @map("entidad_origen") @db.NVarChar(200)
+  entidadDocumento   String?   @map("entidad_documento") @db.VarChar(30)
+  tipoDocumento      String?   @map("tipo_documento") @db.VarChar(30)
+  numeroDocumento    String?   @map("numero_documento") @db.NVarChar(100)
+  llegoDocumento     Boolean   @default(true) @map("llego_documento") @db.Bit
+  motivoSinDocumento String?   @map("motivo_sin_documento") @db.NVarChar(500)
+  observaciones      String?   @db.NVarChar(1000)
+  estado             String    @default("BORRADOR") @db.VarChar(20)
+  motivoAnulacion    String?   @map("motivo_anulacion") @db.NVarChar(500)
+  creadoPor          Int?      @map("creado_por")
+  confirmadoPor      Int?      @map("confirmado_por")
+  confirmadoAt       DateTime? @map("confirmado_at") @db.DateTime2
+  anuladoPor         Int?      @map("anulado_por")
+  anuladoAt          DateTime? @map("anulado_at") @db.DateTime2
+  createdAt          DateTime  @default(now()) @map("created_at") @db.DateTime2
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.DateTime2
+
+  almacen            AlmacenUbicacion      @relation(fields: [almacenId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tipoIngreso        AlmacenTipoIngreso    @relation(fields: [tipoIngresoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  origenIngreso      AlmacenOrigenIngreso  @relation(fields: [origenIngresoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  detalles           AlmacenIngresoDetalle[]
+  adjuntos           AlmacenIngresoAdjunto[]
+
+  @@index([estado, fechaRecepcion, almacenId, tipoIngresoId, origenIngresoId])
+  @@index([recibidoPor, fechaRecepcion])
+  @@index([numeroDocumento])
+  @@map("almacen_ingresos")
+}
+
+model AlmacenIngresoDetalle {
+  id                    Int       @id @default(autoincrement())
+  ingresoId             Int       @map("ingreso_id")
+  productoId            Int       @map("producto_id")
+  unidadMedidaId        Int       @map("unidad_medida_id")
+  cantidad              Decimal   @db.Decimal(14, 4)
+  factorConversion      Decimal   @map("factor_conversion") @db.Decimal(14, 4)
+  cantidadBase          Decimal   @map("cantidad_base") @db.Decimal(14, 4)
+  costoUnitario         Decimal?  @map("costo_unitario") @db.Decimal(14, 4)
+  subtotalCosto         Decimal?  @map("subtotal_costo") @db.Decimal(14, 2)
+  lote                  String?   @db.VarChar(80)
+  numeroSerie           String?   @map("numero_serie") @db.VarChar(80)
+  fechaVencimiento      DateTime? @map("fecha_vencimiento") @db.Date
+  observacion           String?   @db.NVarChar(500)
+  movimientoIngresoId   Int?      @map("movimiento_ingreso_id")
+  movimientoReversionId Int?      @map("movimiento_reversion_id")
+  createdAt             DateTime  @default(now()) @map("created_at") @db.DateTime2
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.DateTime2
+
+  ingreso               AlmacenIngreso    @relation(fields: [ingresoId], references: [id], onDelete: Cascade)
+  producto              AlmacenProducto   @relation(fields: [productoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  unidadMedida          SunatUnidadMedida @relation(fields: [unidadMedidaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([ingresoId])
+  @@index([productoId, ingresoId])
+  @@map("almacen_ingreso_detalles")
+}
+
+model AlmacenIngresoAdjunto {
+  id              Int      @id @default(autoincrement())
+  ingresoId       Int      @map("ingreso_id")
+  nombreArchivo   String   @map("nombre_archivo") @db.NVarChar(255)
+  mimeType        String   @map("mime_type") @db.VarChar(100)
+  tamanoBytes     Int      @map("tamano_bytes")
+  contenidoBase64 String   @map("contenido_base64") @db.NVarChar(MAX)
+  descripcion     String?  @db.NVarChar(300)
+  subidoPor       Int?     @map("subido_por")
+  createdAt       DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  ingreso         AlmacenIngreso @relation(fields: [ingresoId], references: [id], onDelete: Cascade)
+
+  @@index([ingresoId])
+  @@map("almacen_ingreso_adjuntos")
+}
+
+// ============= SUBMÓDULO DISTINTIVO (ENTREGA A COLEGIADOS — 3FN) =============
+
+model DistintivoCampana {
+  id                  Int      @id @default(autoincrement())
+  codigo              String   @unique @db.VarChar(30)
+  nombre              String   @db.NVarChar(150)
+  fechaCorteOrdinario DateTime @map("fecha_corte_ordinario") @db.Date
+  cuotaMensualRef     Decimal  @default(22.00) @map("cuota_mensual_ref") @db.Decimal(10, 2)
+  descripcion         String?  @db.NVarChar(500)
+  activo              Boolean  @default(true) @db.Bit
+  createdAt           DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  validaciones        DistintivoValidacion[]
+  entregas            DistintivoEntrega[]
+
+  @@index([activo, id])
+  @@map("distintivo_campanas")
+}
+
+model DistintivoValidacion {
+  id                    Int       @id @default(autoincrement())
+  campanaId             Int       @map("campana_id")
+  colegiadoId           String    @map("colegiado_id") @db.VarChar(50)
+  dni                   String    @db.VarChar(20)
+  cip                   String    @db.VarChar(30)
+  nombreCompleto        String    @map("nombre_completo") @db.NVarChar(250)
+  capitulo              String?   @db.NVarChar(200)
+  emailRegistrado       String?   @map("email_registrado") @db.VarChar(255)
+  celularRegistrado     String?   @map("celular_registrado") @db.VarChar(40)
+  tipoAsociado          String    @map("tipo_asociado") @db.VarChar(30)
+  condicionDetectada    String    @map("condicion_detectada") @db.VarChar(40)
+  elegible              Boolean   @db.Bit
+  estadoValidacion      String    @map("estado_validacion") @db.VarChar(30)
+  fechaUltimoPago       DateTime? @map("fecha_ultimo_pago") @db.Date
+  fechaHabilitado       DateTime? @map("fecha_habilitado") @db.Date
+  mesesAdeudados        Int       @default(0) @map("meses_adeudados")
+  montoAdeudado         Decimal   @default(0) @map("monto_adeudado") @db.Decimal(12, 2)
+  motivoBloqueo         String?   @map("motivo_bloqueo") @db.NVarChar(500)
+  detalleValidacionJson String?   @map("detalle_validacion_json") @db.NVarChar(MAX)
+  validadoPor           Int?      @map("validado_por")
+  ipAddress             String?   @map("ip_address") @db.VarChar(45)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.DateTime2
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.DateTime2
+
+  campana               DistintivoCampana        @relation(fields: [campanaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  firmasRemotas         DistintivoFirmaRemota[]
+  entregas              DistintivoEntrega[]
+  notificaciones        DistintivoNotificacion[]
+
+  @@index([colegiadoId, createdAt])
+  @@index([cip, dni])
+  @@index([estadoValidacion, createdAt])
+  @@map("distintivo_validaciones")
+}
+
+model DistintivoFirmaRemota {
+  id               Int       @id @default(autoincrement())
+  validacionId     Int       @map("validacion_id")
+  colegiadoId      String    @map("colegiado_id") @db.VarChar(50)
+  dni              String    @db.VarChar(20)
+  cip              String    @db.VarChar(30)
+  nombreCompleto   String    @map("nombre_completo") @db.NVarChar(250)
+  celularDestino   String    @map("celular_destino") @db.VarChar(40)
+  tokenHash        String    @unique @map("token_hash") @db.VarChar(64)
+  estado           String    @default("PENDIENTE") @db.VarChar(20)
+  expiresAt        DateTime  @map("expires_at") @db.DateTime2
+  firmaBase64      String?   @map("firma_base64") @db.NVarChar(MAX)
+  firmaSha256      String?   @map("firma_sha256") @db.VarChar(64)
+  firmadoAt        DateTime? @map("firmado_at") @db.DateTime2
+  firmadoIp        String?   @map("firmado_ip") @db.VarChar(45)
+  firmadoUserAgent String?   @map("firmado_user_agent") @db.NVarChar(500)
+  generadoPor      Int?      @map("generado_por")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.DateTime2
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.DateTime2
+
+  validacion       DistintivoValidacion @relation(fields: [validacionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  entrega          DistintivoEntrega?
+
+  @@index([validacionId, estado])
+  @@index([expiresAt])
+  @@map("distintivo_firmas_remotas")
+}
+
+model DistintivoEntrega {
+  id                   Int       @id @default(autoincrement())
+  codigo               String    @unique @db.VarChar(30)
+  numeroPadron         String?   @map("numero_padron") @db.VarChar(50)
+  campanaId            Int       @map("campana_id")
+  validacionId         Int       @map("validacion_id")
+  firmaRemotaId        Int?      @unique @map("firma_remota_id")
+  colegiadoId          String    @map("colegiado_id") @db.VarChar(50)
+  dni                  String    @db.VarChar(20)
+  cip                  String    @db.VarChar(30)
+  nombreCompleto       String    @map("nombre_completo") @db.NVarChar(250)
+  capitulo             String?   @db.NVarChar(200)
+  emailColegiado       String    @map("email_colegiado") @db.VarChar(255)
+  celularColegiado     String    @map("celular_colegiado") @db.VarChar(40)
+  condicionColegiado   String    @map("condicion_colegiado") @db.VarChar(40)
+  estadoValidacion     String    @default("ELEGIBLE") @map("estado_validacion") @db.VarChar(30)
+  fechaEntrega         DateTime  @default(now()) @map("fecha_entrega") @db.DateTime2
+  estado               String    @default("ENTREGADO") @db.VarChar(20)
+  observaciones        String?   @db.NVarChar(1000)
+  motivoAnulacion      String?   @map("motivo_anulacion") @db.NVarChar(500)
+  huellaPngBase64      String    @map("huella_png_base64") @db.NVarChar(MAX)
+  huellaTemplateBase64 String?   @map("huella_template_base64") @db.NVarChar(MAX)
+  huellaSha256         String    @map("huella_sha256") @db.VarChar(64)
+  huellaCalidad        Int?      @map("huella_calidad")
+  huellaNfiq           Int?      @map("huella_nfiq")
+  huellaDispositivo    String?   @map("huella_dispositivo") @db.NVarChar(150)
+  huellaCapturadaAt    DateTime  @default(now()) @map("huella_capturada_at") @db.DateTime2
+  entregadoPor         Int?      @map("entregado_por")
+  anuladoPor           Int?      @map("anulado_por")
+  anuladoAt            DateTime? @map("anulado_at") @db.DateTime2
+  almacenId            Int?      @map("almacen_id")
+  localId              Int?      @map("local_id")
+  descontoStock        Boolean   @default(false) @map("desconto_stock") @db.Bit
+  comboId              Int?      @map("combo_id")
+  comboCantidad        Int?      @map("combo_cantidad")
+  createdAt            DateTime  @default(now()) @map("created_at") @db.DateTime2
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.DateTime2
+
+  campana              DistintivoCampana        @relation(fields: [campanaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  validacion           DistintivoValidacion     @relation(fields: [validacionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  firmaRemota          DistintivoFirmaRemota?   @relation(fields: [firmaRemotaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  local                Local?                   @relation(fields: [localId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  items                DistintivoEntregaItem[]
+  notificaciones       DistintivoNotificacion[]
+
+  @@index([estado, fechaEntrega, condicionColegiado])
+  @@index([dni, cip])
+  @@index([entregadoPor, fechaEntrega])
+  @@map("distintivo_entregas")
+}
+
+model DistintivoEntregaItem {
+  id                    Int      @id @default(autoincrement())
+  entregaId             Int      @map("entrega_id")
+  productoId            Int?     @map("producto_id")
+  productoCodigo        String?  @map("producto_codigo") @db.VarChar(30)
+  unidadMedidaId        Int?     @map("unidad_medida_id")
+  tipoItem              String   @map("tipo_item") @db.VarChar(30)
+  nombreItem            String   @map("nombre_item") @db.NVarChar(120)
+  entregado             Boolean  @default(true) @db.Bit
+  cantidad              Int      @default(1)
+  codigoReferencia      String?  @map("codigo_referencia") @db.VarChar(120)
+  observacion           String?  @db.NVarChar(300)
+  movimientoSalidaId    Int?     @map("movimiento_salida_id")
+  movimientoReversionId Int?     @map("movimiento_reversion_id")
+  comboId               Int?     @map("combo_id")
+  createdAt             DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  entrega               DistintivoEntrega @relation(fields: [entregaId], references: [id], onDelete: Cascade)
+
+  @@index([entregaId])
+  @@map("distintivo_entrega_items")
+}
+
+model DistintivoNotificacion {
+  id             Int       @id @default(autoincrement())
+  entregaId      Int?      @map("entrega_id")
+  validacionId   Int?      @map("validacion_id")
+  canal          String    @db.VarChar(20)
+  tipoEvento     String    @map("tipo_evento") @db.VarChar(40)
+  destinatario   String    @db.VarChar(255)
+  asunto         String?   @db.NVarChar(255)
+  mensajeResumen String?   @map("mensaje_resumen") @db.NVarChar(1000)
+  whatsappUrl    String?   @map("whatsapp_url") @db.NVarChar(2000)
+  estado         String    @default("PENDIENTE") @db.VarChar(20)
+  intentos       Int       @default(1)
+  ultimoError    String?   @map("ultimo_error") @db.NVarChar(1000)
+  enviadoAt      DateTime? @map("enviado_at") @db.DateTime2
+  enviadoPor     Int?      @map("enviado_por")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.DateTime2
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.DateTime2
+
+  entrega        DistintivoEntrega?    @relation(fields: [entregaId], references: [id], onDelete: Cascade)
+  validacion     DistintivoValidacion? @relation(fields: [validacionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([entregaId, canal, createdAt])
+  @@index([canal, estado, createdAt])
+  @@map("distintivo_notificaciones")
+}
+
+// ============= MÓDULO ALMACÉN: COMBOS / KITS (3FN) =============
+
+model AlmacenCombo {
+  id                 Int       @id @default(autoincrement())
+  codigo             String    @unique @db.VarChar(30)
+  nombre             String    @unique @db.NVarChar(200)
+  descripcion        String?   @db.NVarChar(1000)
+  categoriaId        Int?      @map("categoria_id")
+  precioCompraManual Decimal?  @map("precio_compra_manual") @db.Decimal(12, 2)
+  precioVentaManual  Decimal?  @map("precio_venta_manual") @db.Decimal(12, 2)
+  imagenBase64       String?   @map("imagen_base64") @db.NVarChar(MAX)
+  activo             Boolean   @default(true) @db.Bit
+  motivoBaja         String?   @map("motivo_baja") @db.NVarChar(500)
+  fechaBaja          DateTime? @map("fecha_baja") @db.DateTime2
+  dadoDeBajaPor      Int?      @map("dado_de_baja_por")
+  creadoPor          Int?      @map("creado_por")
+  actualizadoPor     Int?      @map("actualizado_por")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.DateTime2
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.DateTime2
+
+  categoria          AlmacenCategoria?       @relation(fields: [categoriaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  componentes        AlmacenComboComponente[]
+
+  @@index([activo, nombre])
+  @@map("almacen_combos")
+}
+
+model AlmacenComboComponente {
+  id         Int      @id @default(autoincrement())
+  comboId    Int      @map("combo_id")
+  productoId Int      @map("producto_id")
+  cantidad   Decimal  @db.Decimal(14, 4)
+  createdAt  DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  combo      AlmacenCombo    @relation(fields: [comboId], references: [id], onDelete: Cascade)
+  producto   AlmacenProducto @relation(fields: [productoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([comboId, productoId])
+  @@index([comboId])
+  @@index([productoId])
+  @@map("almacen_combo_componentes")
+}
+
+// ============= LOCALES INSTITUCIONALES (SEPARADOS DE ALMACENES — 1 LOCAL -> 1 ALMACÉN) =============
+
+model Local {
+  id             Int      @id @default(autoincrement())
+  codigo         String   @unique @db.VarChar(20)
+  nombre         String   @unique @db.NVarChar(150)
+  alcance        String   @default("SEDE_CUSCO") @db.VarChar(30)
+  direccion      String?  @db.NVarChar(300)
+  responsable    String?  @db.NVarChar(150)
+  telefono       String?  @db.VarChar(40)
+  almacenId      Int?     @map("almacen_id")
+  activo         Boolean  @default(true) @db.Bit
+  actualizadoPor Int?     @map("actualizado_por")
+  createdAt      DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  almacen        AlmacenUbicacion?      @relation(fields: [almacenId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  direcciones    LocalDireccion[]
+  historial      LocalHistorial[]
+  transferencias AlmacenTransferencia[]
+  entregasDistintivo DistintivoEntrega[]
+  usuarios       Usuario[]
+
+  @@index([activo, nombre])
+  @@index([almacenId, activo])
+  @@map("locales")
+}
+
+model LocalDireccion {
+  id           Int      @id @default(autoincrement())
+  localId      Int      @map("local_id")
+  etiqueta     String   @default("Dirección Principal") @db.NVarChar(80)
+  esPrincipal  Boolean  @default(false) @map("es_principal") @db.Bit
+  calle        String   @db.NVarChar(200)
+  numero       String   @db.VarChar(30)
+  interior     String?  @db.VarChar(50)
+  referencia   String?  @db.NVarChar(300)
+  distrito     String   @db.NVarChar(100)
+  provincia    String   @db.NVarChar(100)
+  pais         String   @default("Perú") @db.NVarChar(80)
+  codigoPostal String?  @map("codigo_postal") @db.VarChar(20)
+  activo       Boolean  @default(true) @db.Bit
+  createdAt    DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  local        Local    @relation(fields: [localId], references: [id], onDelete: Cascade)
+
+  @@index([localId, activo, esPrincipal])
+  @@map("local_direcciones")
+}
+
+model LocalHistorial {
+  id                    Int      @id @default(autoincrement())
+  localId               Int      @map("local_id")
+  accion                String   @db.VarChar(30)
+  usuarioId             Int?     @map("usuario_id")
+  valoresAnterioresJson String?  @map("valores_anteriores_json") @db.NVarChar(MAX)
+  valoresNuevosJson     String   @map("valores_nuevos_json") @db.NVarChar(MAX)
+  resumenCambio         String?  @map("resumen_cambio") @db.NVarChar(500)
+  ipAddress             String?  @map("ip_address") @db.VarChar(45)
+  createdAt             DateTime @default(now()) @map("created_at") @db.DateTime2
+
+  local                 Local    @relation(fields: [localId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([localId, createdAt])
+  @@map("local_historial")
+}
+
+// ============= MÓDULO ALMACÉN: TRANSFERENCIAS ENTRE ALMACENES (3FN) =============
+
+model AlmacenMotivoTransferencia {
+  id                   Int      @id @default(autoincrement())
+  codigo               String   @unique @db.VarChar(40)
+  nombre               String   @unique @db.NVarChar(120)
+  descripcion          String?  @db.NVarChar(400)
+  requiereLocalDestino Boolean  @default(false) @map("requiere_local_destino") @db.Bit
+  activo               Boolean  @default(true) @db.Bit
+  createdAt            DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  transferencias       AlmacenTransferencia[]
+
+  @@map("almacen_motivos_transferencia")
+}
+
+model AlmacenTransferencia {
+  id                    Int       @id @default(autoincrement())
+  codigo                String    @unique @db.VarChar(30)
+  almacenOrigenId       Int       @map("almacen_origen_id")
+  almacenDestinoId      Int       @map("almacen_destino_id")
+  motivoTransferenciaId Int       @map("motivo_transferencia_id")
+  localDestinoId        Int?      @map("local_destino_id")
+  fechaTransferencia    DateTime  @default(now()) @map("fecha_transferencia") @db.DateTime2
+  referenciaDocumento   String?   @map("referencia_documento") @db.NVarChar(100)
+  observacion           String?   @db.NVarChar(1000)
+  estado                String    @default("BORRADOR") @db.VarChar(20)
+  motivoAnulacion       String?   @map("motivo_anulacion") @db.NVarChar(500)
+  creadoPor             Int?      @map("creado_por")
+  despachadoPor         Int?      @map("despachado_por")
+  despachadoAt          DateTime? @map("despachado_at") @db.DateTime2
+  recibidoPor           Int?      @map("recibido_por")
+  recibidoAt            DateTime? @map("recibido_at") @db.DateTime2
+  anuladoPor            Int?      @map("anulado_por")
+  anuladoAt             DateTime? @map("anulado_at") @db.DateTime2
+  createdAt             DateTime  @default(now()) @map("created_at") @db.DateTime2
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.DateTime2
+
+  almacenOrigen         AlmacenUbicacion           @relation("TransferenciaOrigen", fields: [almacenOrigenId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  almacenDestino        AlmacenUbicacion           @relation("TransferenciaDestino", fields: [almacenDestinoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  motivoTransferencia   AlmacenMotivoTransferencia @relation(fields: [motivoTransferenciaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  localDestino          Local?                     @relation(fields: [localDestinoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  detalles              AlmacenTransferenciaDetalle[]
+
+  @@index([estado, fechaTransferencia, almacenOrigenId, almacenDestinoId])
+  @@index([motivoTransferenciaId])
+  @@index([localDestinoId])
+  @@map("almacen_transferencias")
+}
+
+model AlmacenTransferenciaDetalle {
+  id                           Int      @id @default(autoincrement())
+  transferenciaId              Int      @map("transferencia_id")
+  productoId                   Int      @map("producto_id")
+  unidadMedidaId               Int      @map("unidad_medida_id")
+  cantidad                     Decimal  @db.Decimal(14, 4)
+  factorConversion             Decimal  @map("factor_conversion") @db.Decimal(14, 4)
+  cantidadBase                 Decimal  @map("cantidad_base") @db.Decimal(14, 4)
+  observacion                  String?  @db.NVarChar(500)
+  movimientoSalidaId           Int?     @map("movimiento_salida_id")
+  movimientoEntradaId          Int?     @map("movimiento_entrada_id")
+  movimientoReversionOrigenId  Int?     @map("movimiento_reversion_origen_id")
+  movimientoReversionDestinoId Int?     @map("movimiento_reversion_destino_id")
+  createdAt                    DateTime @default(now()) @map("created_at") @db.DateTime2
+  updatedAt                    DateTime @updatedAt @map("updated_at") @db.DateTime2
+
+  transferencia                AlmacenTransferencia @relation(fields: [transferenciaId], references: [id], onDelete: Cascade)
+  producto                     AlmacenProducto      @relation(fields: [productoId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  unidadMedida                 SunatUnidadMedida    @relation(fields: [unidadMedidaId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([transferenciaId])
+  @@index([productoId, transferenciaId])
+  @@map("almacen_transferencia_detalles")
 }
 
 

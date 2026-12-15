@@ -12,6 +12,36 @@ import { Roles } from '../auth/roles.decorator';
 export class TesoreriaController {
   constructor(private tesoreriaService: TesoreriaService) {}
 
+  @Get('fraccionamientos')
+  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR')
+  @ApiOperation({ summary: 'Listar todos los colegiados con convenio de fraccionamiento y filtros' })
+  async listarFraccionamientos(
+    @Query('search') search?: string,
+    @Query('estado') estado?: string,
+    @Query('capitulo') capitulo?: string,
+    @Query('fechaDesde') fechaDesde?: string,
+    @Query('fechaHasta') fechaHasta?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.tesoreriaService.listarFraccionamientos({
+      search,
+      estado,
+      capitulo,
+      fechaDesde,
+      fechaHasta,
+      page: page ? Number(page) : 1,
+      limit: limit ? Number(limit) : 25,
+    });
+  }
+
+  @Get('fraccionamientos/:idFraccionamiento/cuotas')
+  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR')
+  @ApiOperation({ summary: 'Obtener cronograma de cuotas, fechas de pago y montos de un fraccionamiento' })
+  async obtenerCuotasFraccionamiento(@Param('idFraccionamiento') idFraccionamiento: string) {
+    return this.tesoreriaService.obtenerCuotasFraccionamiento(Number(idFraccionamiento));
+  }
+
   @Get('fraccionamiento/search')
   @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR')
   @ApiOperation({ summary: 'Buscar colegiados para fraccionamiento' })

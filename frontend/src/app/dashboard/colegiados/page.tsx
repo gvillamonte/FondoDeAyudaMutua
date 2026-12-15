@@ -1,8 +1,18 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import DataTable from '@/components/ui/DataTable';
 import api from '@/lib/api';
+
+function fmtFechaUTC(val: any): string {
+  if (!val) return '-';
+  const d = new Date(val);
+  if (isNaN(d.getTime())) return '-';
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${dd}/${mm}/${d.getUTCFullYear()}`;
+}
 
 export default function ColegiadosPage() {
   const [colegiados, setColegiados] = useState<any[]>([]);
@@ -13,65 +23,131 @@ export default function ColegiadosPage() {
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    fetchColegiados();
-  }, [page, limit, search]);
-
-  const fetchColegiados = async () => {
+  const fetchColegiados = async (signal?: AbortSignal) => {
     setLoading(true);
     setError('');
     try {
       const params: Record<string, string | number> = { page, limit };
-      if (search) params.search = search;
+      if (search.trim()) params.search = search.trim();
 
-      const { data } = await api.get('/legacy/colegiados/search', { params });
-      setColegiados(data.data || []);
-      setTotal(data.total || 0);
-    } catch {
+      const { data } = await api.get('/legacy/colegiados/search', { params, signal });
+      setColegiados(Array.isArray(data?.data) ? data.data : []);
+      setTotal(Number(data?.total || 0));
+    } catch (err: any) {
+      if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return;
       setColegiados([]);
-      setError('Error al cargar colegiados. Verifique su sesion o intente nuevamente.');
+      setTotal(0);
+      const apiMsg = err?.response?.data?.message;
+      setError(
+        (Array.isArray(apiMsg) ? apiMsg.join('. ') : apiMsg) ||
+          'Error al cargar colegiados. Verifique su sesión o intente nuevamente.',
+      );
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchColegiados(controller.signal);
+    return () => controller.abort();
+  }, [page, limit, search]);
+
   const columns = [
-    { key: 'NUM_COLEGIATURA', label: 'N. Colegiatura', sortable: true },
-    { key: 'DNI', label: 'DNI', sortable: true },
+    {
+      key: 'NUM_COLEGIATURA',
+      label: 'N° CIP',
+      render: (item: any) => (
+        <span className="font-mono font-semibold text-text-main">{item.NUM_COLEGIATURA || '-'}</span>
+      ),
+    },
+    {
+      key: 'DNI',
+      label: 'DNI',
+      render: (item: any) => <span className="font-mono">{item.DNI || '-'}</span>,
+    },
     {
       key: 'nombre',
-      label: 'Nombre Completo',
-      sortable: true,
-      render: (item: any) => `${item.NOMBRES} ${item.APELLIDO_PATERNO} ${item.APELLIDO_MATERNO || ''}`,
+      label: 'Apellidos y Nombres',
+      render: (item: any) => (
+        <div>
+          <div className="font-medium text-text-main">
+            {[item.APELLIDO_PATERNO, item.APELLIDO_MATERNO, item.NOMBRES].filter(Boolean).join(' ')}
+          </div>
+          {item.EMAIL && <div className="text-xs text-text-sec">{item.EMAIL}</div>}
+        </div>
+      ),
     },
-    { key: 'ESTADO_COLEGIATURA', label: 'Estado', sortable: true },
+    {
+      key: 'ESTADO_COLEGIATURA',
+      label: 'Habilidad / Estado',
+      render: (item: any) => (
+        <div className="space-y-1">
+          <span
+            className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${
+              item.HABILITADO
+                ? 'bg-green-50 text-[#16A34A] border-green-200'
+                : 'bg-red-50 text-[#DC2626] border-red-200'
+            }`}
+          >
+            {item.ESTADO_COLEGIATURA || (item.HABILITADO ? 'HABILITADO' : 'NO HABILITADO')}
+          </span>
+          <div className="text-[11px] text-text-sec">
+            {item.ESTADO_COLEGIADO || 'Normal'} • {item.TIPO_ASOCIADO || 'Ordinario'}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'ESPECIALIDAD',
+      label: 'Capítulo / Especialidad',
+      render: (item: any) => item.ESPECIALIDAD || '-',
+    },
     {
       key: 'FECHA_INGRESO',
-      label: 'F. Incorporacion',
-      sortable: true,
-      render: (item: any) =>
-        item.FECHA_INGRESO ? new Date(item.FECHA_INGRESO).toLocaleDateString('es-PE') : '-',
+      label: 'F. Incorporación',
+      render: (item: any) => fmtFechaUTC(item.FECHA_INGRESO),
     },
     {
       key: 'FECHA_ULTIMO_PAGO',
-      label: 'Ultimo Pago',
-      sortable: true,
-      render: (item: any) =>
-        item.FECHA_ULTIMO_PAGO ? new Date(item.FECHA_ULTIMO_PAGO).toLocaleDateString('es-PE') : '-',
+      label: 'Último Pago',
+      render: (item: any) => fmtFechaUTC(item.FECHA_ULTIMO_PAGO),
     },
-    { key: 'ESPECIALIDAD', label: 'Especialidad' },
-    { key: 'TELEFONO', label: 'Telefono' },
+    {
+      key: 'TELEFONO',
+      label: 'Teléfono / Celular',
+      render: (item: any) => item.TELEFONO || '-',
+    },
   ];
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-xl sm:text-2xl font-semibold text-text-main">Colegiados</h2>
-        <p className="text-text-sec mt-1">Consulta del padron maestro de colegiados</p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl sm:text-2xl font-semibold text-text-main">Colegiados</h2>
+          <p className="text-sm text-text-sec mt-1">
+            Consulta rápida del padrón maestro de colegiados ({total.toLocaleString('es-PE')} registros)
+          </p>
+        </div>
+        <Link
+          href="/dashboard/colegiados/reporte"
+          className="btn-primary text-sm inline-flex items-center gap-2 self-start sm:self-auto"
+        >
+          <span>Reporte de Padrón con Filtros →</span>
+        </Link>
       </div>
 
       {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm">{error}</div>
+        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg text-sm flex flex-wrap items-center justify-between gap-3">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void fetchColegiados()}
+            className="px-3 py-1 bg-[#8f0404] text-white rounded text-xs font-semibold hover:bg-[#730202]"
+          >
+            Reintentar
+          </button>
+        </div>
       )}
 
       <DataTable
@@ -81,8 +157,14 @@ export default function ColegiadosPage() {
         currentPage={page}
         pageSize={limit}
         onPageChange={setPage}
-        onPageSizeChange={setLimit}
-        onSearch={(term) => { setSearch(term); setPage(1); }}
+        onPageSizeChange={(size) => {
+          setLimit(size);
+          setPage(1);
+        }}
+        onSearch={(term) => {
+          setSearch(term);
+          setPage(1);
+        }}
         loading={loading}
         emptyMessage="No se encontraron colegiados"
       />

@@ -7,6 +7,7 @@ import {
 import { Observable } from 'rxjs';
 import { tap } from 'rxjs/operators';
 import { PrismaService } from '../prisma/prisma.service';
+import { parseUserId } from '../common/utils/user-id.util';
 
 @Injectable()
 export class AuditInterceptor implements NestInterceptor {
@@ -47,12 +48,7 @@ export class AuditInterceptor implements NestInterceptor {
             });
           }
 
-          const isValidUuid = (val: string) =>
-            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
-          const auditUserId =
-            user?.sub && isValidUuid(String(user.sub))
-              ? String(user.sub)
-              : '00000000-0000-0000-0000-000000000000';
+          const auditUserId = parseUserId(user?.sub) ?? 0;
 
           await this.prisma.auditLog.create({
             data: {

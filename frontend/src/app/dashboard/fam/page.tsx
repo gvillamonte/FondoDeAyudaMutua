@@ -154,6 +154,47 @@ export default function FamPage() {
   const [zoomAlt, setZoomAlt] = useState('');
   const openZoom = (src: string, alt: string) => { setZoomSrc(src); setZoomAlt(alt); setZoomOpen(true); };
 
+  // Estados del Dashboard FAM
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'beneficiarios'>('dashboard');
+  const [slaDashboard, setSlaDashboard] = useState<any>(null);
+  const [famResumen, setFamResumen] = useState<any>(null);
+  const [recientes, setRecientes] = useState<any[]>([]);
+  const [loadingDashboard, setLoadingDashboard] = useState(true);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('tab') === 'beneficiarios') {
+        setActiveTab('beneficiarios');
+      } else if (params.get('tab') === 'dashboard') {
+        setActiveTab('dashboard');
+      }
+    }
+  }, []);
+
+  const fetchDashboardData = useCallback(async () => {
+    setLoadingDashboard(true);
+    try {
+      const [resSla, resResumen, resRecientes] = await Promise.allSettled([
+        api.get('/expediente-sla/dashboard'),
+        api.get('/fam/resumen'),
+        api.get('/fam-beneficios', { params: { page: 1, limit: 6, ordenarPor: 'ingreso' } }),
+      ]);
+      if (resSla.status === 'fulfilled') setSlaDashboard(resSla.value.data);
+      if (resResumen.status === 'fulfilled') setFamResumen(resResumen.value.data);
+      if (resRecientes.status === 'fulfilled') {
+        const d = resRecientes.value.data;
+        setRecientes(Array.isArray(d?.data) ? d.data : Array.isArray(d) ? d : []);
+      }
+    } catch {} finally {
+      setLoadingDashboard(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
+
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (suggestionsRef.current && !suggestionsRef.current.contains(e.target as Node)) {
@@ -395,8 +436,506 @@ export default function FamPage() {
   const formatFecha = (fecha: string | null) =>
     fecha ? new Date(fecha).toLocaleDateString('es-PE') : '-';
 
+  const estadoBadgeClass = (estado: string) => {
+    switch (estado) {
+      case 'PAGADA':
+        return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+      case 'APROBADA':
+        return 'bg-green-50 text-green-700 border-green-200';
+      case 'EN_REVISION':
+        return 'bg-blue-50 text-blue-700 border-blue-200';
+      case 'PENDIENTE':
+        return 'bg-amber-50 text-amber-700 border-amber-200';
+      case 'RECHAZADA':
+        return 'bg-red-50 text-red-700 border-red-200';
+      default:
+        return 'bg-gray-50 text-gray-700 border-gray-200';
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {/* Pestañas Superiores: Dashboard FAM vs Padrón de Beneficiarios */}
+      <div className="flex items-center gap-2 border-b border-[#E2E8F0] pb-2">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('dashboard');
+            if (typeof window !== 'undefined') window.history.replaceState(null, '', '/dashboard/fam');
+          }}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-all ${
+            activeTab === 'dashboard'
+              ? 'bg-[#8f0404] text-white shadow-sm'
+              : 'text-[#64748B] hover:text-[#1E293B] hover:bg-gray-100'
+          }`}
+        >
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+          </svg>
+          Dashboard FAM
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('beneficiarios');
+            if (typeof window !== 'undefined') window.history.replaceState(null, '', '/dashboard/fam?tab=beneficiarios');
+          }}
+          className={`flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold transition-all ${
+            activeTab === 'beneficiarios'
+              ? 'bg-[#8f0404] text-white shadow-sm'
+              : 'text-[#64748B] hover:text-[#1E293B] hover:bg-gray-100'
+          }`}
+        >
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+          </svg>
+          Padrón de Beneficiarios
+          {total > 0 && (
+            <span
+              className={`px-2 py-0.5 text-xs rounded-full font-bold ${
+                activeTab === 'beneficiarios' ? 'bg-white text-[#8f0404]' : 'bg-gray-200 text-gray-700'
+              }`}
+            >
+              {total.toLocaleString()}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* VISTA 1: DASHBOARD FAM */}
+      {activeTab === 'dashboard' && (
+        <div className="space-y-6">
+          {/* Header Institucional del Dashboard FAM */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-lg border border-[#E2E8F0] shadow-sm">
+            <div>
+              <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-50 text-[#8f0404] border border-red-200 mb-1.5">
+                Fondo de Ayuda Mutua (FAM)
+              </div>
+              <h2 className="text-xl sm:text-2xl font-bold text-[#1E293B]">Dashboard FAM</h2>
+              <p className="text-sm text-[#64748B] mt-0.5">
+                Panel operativo y estadísticas de auxilios, expedientes y beneficiarios
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => router.push('/dashboard/fam/registro')}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors shadow-sm"
+                style={{ backgroundColor: '#8f0404' }}
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                </svg>
+                Nuevo Auxilio
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push('/dashboard/fam/expedientes')}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#1E293B] bg-white border border-[#E2E8F0] rounded-lg hover:bg-gray-50 transition-colors shadow-sm"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+                Expedientes FAM
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('beneficiarios');
+                  if (typeof window !== 'undefined') window.history.replaceState(null, '', '/dashboard/fam?tab=beneficiarios');
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-[#64748B] bg-gray-50 border border-[#E2E8F0] rounded-lg hover:bg-gray-100 transition-colors"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+                </svg>
+                Ver Padrón
+              </button>
+            </div>
+          </div>
+
+          {/* Tarjetas KPI del FAM */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* KPI 1: Monto Total Entregado */}
+            <div className="bg-white border border-[#E2E8F0] rounded-lg p-5 shadow-sm flex flex-col justify-between">
+              <div className="flex items-start justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-[#64748B] uppercase tracking-wider">Monto Total Entregado</p>
+                  <p className="text-2xl font-bold text-[#1E293B] mt-1.5">
+                    {loadingDashboard ? (
+                      <span className="text-sm font-normal text-[#64748B]">Cargando...</span>
+                    ) : (
+                      `S/ ${slaDashboard?.montoTotalEntregado != null ? Number(slaDashboard.montoTotalEntregado).toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00'}`
+                    )}
+                  </p>
+                </div>
+                <div className="w-10 h-10 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center font-bold text-lg flex-shrink-0">
+                  S/
+                </div>
+              </div>
+              <p className="text-xs text-[#64748B] mt-3 pt-2.5 border-t border-[#E2E8F0]">
+                {slaDashboard?.pagadosCount || 0} auxilios liquidados a beneficiarios
+              </p>
+            </div>
+
+            {/* KPI 2: Expedientes en Trámite */}
+            <div className="bg-white border border-[#E2E8F0] rounded-lg p-5 shadow-sm flex flex-col justify-between">
+              <div className="flex items-start justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-[#64748B] uppercase tracking-wider">Expedientes en Trámite</p>
+                  <p className="text-2xl font-bold text-[#1E293B] mt-1.5">
+                    {loadingDashboard ? (
+                      <span className="text-sm font-normal text-[#64748B]">Cargando...</span>
+                    ) : (
+                      slaDashboard?.misTendientes ?? (slaDashboard?.porEstado ? (slaDashboard.porEstado.PENDIENTE || 0) + (slaDashboard.porEstado.EN_REVISION || 0) : 0)
+                    )}
+                  </p>
+                </div>
+                <div className="w-10 h-10 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center flex-shrink-0">
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                </div>
+              </div>
+              <p className="text-xs text-[#64748B] mt-3 pt-2.5 border-t border-[#E2E8F0]">
+                Solicitudes activas pendientes de revisión o pago
+              </p>
+            </div>
+
+            {/* KPI 3: Alertas SLA (Próximos a vencer / vencidos) */}
+            <div className="bg-white border border-[#E2E8F0] rounded-lg p-5 shadow-sm flex flex-col justify-between">
+              <div className="flex items-start justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-[#64748B] uppercase tracking-wider">Alertas SLA</p>
+                  <p className="text-2xl font-bold text-[#1E293B] mt-1.5">
+                    {loadingDashboard ? (
+                      <span className="text-sm font-normal text-[#64748B]">Cargando...</span>
+                    ) : (
+                      (slaDashboard?.vencidos || 0) + (slaDashboard?.proximosAVencer || 0)
+                    )}
+                  </p>
+                </div>
+                <div
+                  className={`w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${
+                    (slaDashboard?.vencidos || 0) > 0 ? 'bg-red-50 text-red-600' : 'bg-amber-50 text-amber-600'
+                  }`}
+                >
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                  </svg>
+                </div>
+              </div>
+              <p className="text-xs text-[#64748B] mt-3 pt-2.5 border-t border-[#E2E8F0]">
+                {slaDashboard?.vencidos || 0} vencidos &middot; {slaDashboard?.proximosAVencer || 0} por vencer (&lt; 12h)
+              </p>
+            </div>
+
+            {/* KPI 4: Beneficiarios en Padrón */}
+            <div className="bg-white border border-[#E2E8F0] rounded-lg p-5 shadow-sm flex flex-col justify-between">
+              <div className="flex items-start justify-between">
+                <div>
+                  <p className="text-xs font-semibold text-[#64748B] uppercase tracking-wider">Beneficiarios en Padrón</p>
+                  <p className="text-2xl font-bold text-[#1E293B] mt-1.5">
+                    {famResumen?.resumen?.total_beneficiarios != null
+                      ? Number(famResumen.resumen.total_beneficiarios).toLocaleString('es-PE')
+                      : total > 0
+                      ? total.toLocaleString('es-PE')
+                      : '0'}
+                  </p>
+                </div>
+                <div className="w-10 h-10 rounded-lg bg-red-50 text-[#8f0404] flex items-center justify-center flex-shrink-0">
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+                  </svg>
+                </div>
+              </div>
+              <p className="text-xs text-[#64748B] mt-3 pt-2.5 border-t border-[#E2E8F0]">
+                {famResumen?.resumen?.total_colegiados || total} colegiados con beneficiarios activos
+              </p>
+            </div>
+          </div>
+
+          {/* Grid de Accesos Rápidos Modulares del FAM */}
+          <div>
+            <h3 className="text-sm font-bold text-[#1E293B] uppercase tracking-wider mb-3">
+              Módulos y Operaciones del FAM
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              {/* Opción 1: Expedientes de Beneficio */}
+              <div
+                onClick={() => router.push('/dashboard/fam/expedientes')}
+                className="bg-white border border-[#E2E8F0] hover:border-[#8f0404] rounded-lg p-4 transition-all duration-200 cursor-pointer shadow-sm hover:shadow group flex items-start gap-3.5"
+              >
+                <div className="w-10 h-10 rounded-lg bg-red-50 text-[#8f0404] flex items-center justify-center flex-shrink-0 group-hover:bg-[#8f0404] group-hover:text-white transition-colors">
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                  </svg>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="text-sm font-bold text-[#1E293B] group-hover:text-[#8f0404] transition-colors truncate">
+                    Expedientes de Beneficio
+                  </h4>
+                  <p className="text-xs text-[#64748B] mt-0.5 leading-relaxed line-clamp-2">
+                    Bandeja completa de expedientes, historial de entregas y trazabilidad de pagos.
+                  </p>
+                </div>
+              </div>
+
+              {/* Opción 2: Registro de Auxilio */}
+              <div
+                onClick={() => router.push('/dashboard/fam/registro')}
+                className="bg-white border border-[#E2E8F0] hover:border-[#8f0404] rounded-lg p-4 transition-all duration-200 cursor-pointer shadow-sm hover:shadow group flex items-start gap-3.5"
+              >
+                <div className="w-10 h-10 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center flex-shrink-0 group-hover:bg-emerald-700 group-hover:text-white transition-colors">
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                  </svg>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="text-sm font-bold text-[#1E293B] group-hover:text-[#8f0404] transition-colors truncate">
+                    Registro de Auxilio
+                  </h4>
+                  <p className="text-xs text-[#64748B] mt-0.5 leading-relaxed line-clamp-2">
+                    Asistente guiado de registro de beneficios por fallecimiento o incapacidad.
+                  </p>
+                </div>
+              </div>
+
+              {/* Opción 3: Padrón de Beneficiarios */}
+              <div
+                onClick={() => {
+                  setActiveTab('beneficiarios');
+                  if (typeof window !== 'undefined') window.history.replaceState(null, '', '/dashboard/fam?tab=beneficiarios');
+                }}
+                className="bg-white border border-[#E2E8F0] hover:border-[#8f0404] rounded-lg p-4 transition-all duration-200 cursor-pointer shadow-sm hover:shadow group flex items-start gap-3.5"
+              >
+                <div className="w-10 h-10 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center flex-shrink-0 group-hover:bg-blue-700 group-hover:text-white transition-colors">
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+                  </svg>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="text-sm font-bold text-[#1E293B] group-hover:text-[#8f0404] transition-colors truncate">
+                    Padrón de Beneficiarios
+                  </h4>
+                  <p className="text-xs text-[#64748B] mt-0.5 leading-relaxed line-clamp-2">
+                    Búsqueda por CIP o DNI, porcentajes asignados y cartas declaratorias.
+                  </p>
+                </div>
+              </div>
+
+              {/* Opción 4: Ayuda Extraordinaria COVID */}
+              <div
+                onClick={() => router.push('/dashboard/fam/covid')}
+                className="bg-white border border-[#E2E8F0] hover:border-[#8f0404] rounded-lg p-4 transition-all duration-200 cursor-pointer shadow-sm hover:shadow group flex items-start gap-3.5"
+              >
+                <div className="w-10 h-10 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center flex-shrink-0 group-hover:bg-amber-700 group-hover:text-white transition-colors">
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z" />
+                  </svg>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="text-sm font-bold text-[#1E293B] group-hover:text-[#8f0404] transition-colors truncate">
+                    Ayuda Extraordinaria COVID
+                  </h4>
+                  <p className="text-xs text-[#64748B] mt-0.5 leading-relaxed line-clamp-2">
+                    Control de subsidios COVID, comprobantes de gasto y compensaciones.
+                  </p>
+                </div>
+              </div>
+
+              {/* Opción 5: Configuración SLA */}
+              <div
+                onClick={() => router.push('/dashboard/fam/config-sla')}
+                className="bg-white border border-[#E2E8F0] hover:border-[#8f0404] rounded-lg p-4 transition-all duration-200 cursor-pointer shadow-sm hover:shadow group flex items-start gap-3.5"
+              >
+                <div className="w-10 h-10 rounded-lg bg-purple-50 text-purple-700 flex items-center justify-center flex-shrink-0 group-hover:bg-purple-700 group-hover:text-white transition-colors">
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="text-sm font-bold text-[#1E293B] group-hover:text-[#8f0404] transition-colors truncate">
+                    Configuración SLA
+                  </h4>
+                  <p className="text-xs text-[#64748B] mt-0.5 leading-relaxed line-clamp-2">
+                    Tiempos máximos de respuesta, alertas por estado y reglas operativas.
+                  </p>
+                </div>
+              </div>
+
+              {/* Opción 6: Pagos Estimados */}
+              <div
+                onClick={() => router.push('/dashboard/fam/pagos-estimados')}
+                className="bg-white border border-[#E2E8F0] hover:border-[#8f0404] rounded-lg p-4 transition-all duration-200 cursor-pointer shadow-sm hover:shadow group flex items-start gap-3.5"
+              >
+                <div className="w-10 h-10 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center flex-shrink-0 group-hover:bg-teal-700 group-hover:text-white transition-colors">
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 9V7a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2m2 4h10a2 2 0 002-2v-6a2 2 0 00-2-2H9a2 2 0 00-2 2v6a2 2 0 002 2zm7-5a2 2 0 11-4 0 2 2 0 014 0z" />
+                  </svg>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h4 className="text-sm font-bold text-[#1E293B] group-hover:text-[#8f0404] transition-colors truncate">
+                    Pagos Estimados
+                  </h4>
+                  <p className="text-xs text-[#64748B] mt-0.5 leading-relaxed line-clamp-2">
+                    Cálculo y proyecciones de desembolsos a herederos y beneficiarios.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Dos Columnas: Expedientes Recientes y Resumen de Beneficios */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Columna Izquierda (2/3): Últimos Expedientes Registrados */}
+            <div className="lg:col-span-2 bg-white border border-[#E2E8F0] rounded-lg shadow-sm overflow-hidden flex flex-col">
+              <div className="p-4 border-b border-[#E2E8F0] flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-[#1E293B]">Expedientes Recientes del FAM</h3>
+                  <p className="text-xs text-[#64748B] mt-0.5">Últimas solicitudes registradas en el sistema</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => router.push('/dashboard/fam/expedientes')}
+                  className="text-xs font-semibold text-[#8f0404] hover:underline inline-flex items-center gap-1"
+                >
+                  Ver todos los expedientes &rarr;
+                </button>
+              </div>
+
+              <div className="overflow-x-auto flex-1">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-gray-50 border-b border-[#E2E8F0] text-[#64748B] uppercase font-semibold">
+                    <tr>
+                      <th className="px-4 py-2.5">N.° Exp.</th>
+                      <th className="px-4 py-2.5">Colegiado</th>
+                      <th className="px-4 py-2.5">Beneficio</th>
+                      <th className="px-4 py-2.5">Monto</th>
+                      <th className="px-4 py-2.5">Estado</th>
+                      <th className="px-4 py-2.5 text-right">Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0]">
+                    {loadingDashboard ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-8 text-center text-[#64748B]">
+                          Cargando expedientes recientes...
+                        </td>
+                      </tr>
+                    ) : recientes.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-8 text-center text-[#64748B]">
+                          No se registran expedientes en el fondo.
+                        </td>
+                      </tr>
+                    ) : (
+                      recientes.map((exp: any) => (
+                        <tr key={exp.id} className="hover:bg-gray-50/70 transition-colors">
+                          <td className="px-4 py-3 font-semibold text-[#8f0404] whitespace-nowrap">
+                            {exp.expedienteNumero || 'S/N'}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="font-medium text-[#1E293B] block truncate max-w-[160px]">
+                              {exp.NOMBRE_COLEGIADO || exp.solicitanteNombre || '-'}
+                            </span>
+                            <span className="text-[11px] text-[#64748B]">CIP: {exp.NUM_COLEGIATURA || '-'}</span>
+                          </td>
+                          <td className="px-4 py-3 text-[#1E293B]">
+                            <span className="block truncate max-w-[140px]">
+                              {exp.tipoBeneficio?.nombre || 'Beneficio FAM'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-[#1E293B] whitespace-nowrap">
+                            S/ {Number(exp.montoFinal ?? exp.monto ?? 0).toLocaleString('es-PE', { minimumFractionDigits: 2 })}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex px-2 py-0.5 text-[10px] font-bold rounded-full border ${estadoBadgeClass(
+                                exp.estado,
+                              )}`}
+                            >
+                              {exp.estado}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => router.push(`/dashboard/fam/expedientes/${exp.id}`)}
+                              className="px-2.5 py-1 text-xs font-semibold text-[#8f0404] bg-red-50 hover:bg-red-100 rounded transition-colors"
+                            >
+                              Ver
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Columna Derecha (1/3): Resumen por Tipo de Beneficio */}
+            <div className="space-y-4">
+              <div className="bg-white border border-[#E2E8F0] rounded-lg p-5 shadow-sm">
+                <h3 className="text-sm font-bold text-[#1E293B] uppercase tracking-wider mb-3">
+                  Distribución por Beneficio
+                </h3>
+                {Array.isArray(slaDashboard?.porTipo) && slaDashboard.porTipo.length > 0 ? (
+                  <div className="space-y-3">
+                    {slaDashboard.porTipo.map((t: any) => (
+                      <div key={t.tipoBeneficioId || t.nombre} className="text-xs">
+                        <div className="flex justify-between items-center mb-1">
+                          <span className="font-medium text-[#1E293B] truncate max-w-[180px]">
+                            {t.nombre || 'Beneficio'}
+                          </span>
+                          <span className="font-bold text-[#8f0404]">{t.count || 0}</span>
+                        </div>
+                        <div className="w-full bg-gray-100 rounded-full h-1.5">
+                          <div
+                            className="bg-[#8f0404] h-1.5 rounded-full transition-all"
+                            style={{
+                              width: `${Math.min(100, Math.max(8, ((t.count || 0) / (slaDashboard?.totalExpedientes || 1)) * 100))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#64748B]">No hay datos de distribución por tipo disponibles.</p>
+                )}
+              </div>
+
+              {/* Tarjeta de Información Operativa */}
+              <div className="bg-gradient-to-br from-red-50/50 to-white border border-red-200/80 rounded-lg p-5 shadow-sm">
+                <div className="flex items-center gap-2 text-[#8f0404] font-bold text-xs uppercase tracking-wider mb-2">
+                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  Atención Operativa FAM
+                </div>
+                <p className="text-xs text-[#64748B] leading-relaxed">
+                  Los expedientes activos deben ser revisados y liquidados dentro del tiempo SLA (máx. 72 horas).
+                  Para registrar nuevos expedientes o regularizar cartas declaratorias, utilice las opciones directas del panel.
+                </p>
+                <div className="mt-4 pt-3 border-t border-red-200/60 flex items-center justify-between text-xs">
+                  <span className="text-[#64748B]">Estado de Conexión:</span>
+                  <span className="font-semibold text-emerald-600 inline-flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                    En línea
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* VISTA 2: PADRÓN DE BENEFICIARIOS */}
+      {activeTab === 'beneficiarios' && (
+        <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl sm:text-2xl font-semibold text-text-main">Fondo de Ayuda Mutua (FAM)</h2>
@@ -588,6 +1127,8 @@ export default function FamPage() {
           </div>
         </div>
       </div>
+      </div>
+      )}
 
       <Drawer isOpen={drawerOpen} onClose={() => { setDrawerOpen(false); setBeneficiarios([]); setSelectedColegiado(null); setMontosFam([]); setCovidInfo(null); }}
         title={`Beneficiarios - ${selectedColegiado?.NUM_COLEGIATURA || ''}`} width="w-full sm:w-[520px]">

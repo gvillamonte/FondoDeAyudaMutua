@@ -22,6 +22,8 @@ import { ReportesModule } from './reportes/reportes.module';
 import { HealthModule } from './health/health.module';
 import { ActualizacionDatosModule } from './actualizacion-datos/actualizacion-datos.module';
 import { UsuariosModule } from './usuarios/usuarios.module';
+import { AlmacenModule } from './almacen/almacen.module';
+import { DistintivoModule } from './distintivo/distintivo.module';
 import { AuditInterceptor } from './audit/audit.interceptor';
 
 @Module({
@@ -57,6 +59,8 @@ import { AuditInterceptor } from './audit/audit.interceptor';
     HealthModule,
     ActualizacionDatosModule,
     UsuariosModule,
+    AlmacenModule,
+    DistintivoModule,
   ],
   providers: [
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },

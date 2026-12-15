@@ -5,7 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { AuditService } from '../audit/audit.service';
+import { AuditService, PORTAL_COLEGIADOS_SYSTEM_USER_ID } from '../audit/audit.service';
 import { CreateRolDto } from './dto/create-rol.dto';
 import { UpdateRolDto } from './dto/update-rol.dto';
 import { MODULOS_SISTEMA } from './modulos.constant';
@@ -21,6 +21,28 @@ export class RolesService {
     return MODULOS_SISTEMA;
   }
 
+  private getTodosLosIdsModulosValidos(): Set<string> {
+    const validos = new Set<string>();
+    MODULOS_SISTEMA.forEach((m) => {
+      validos.add(m.id);
+      if (m.submodulos) {
+        m.submodulos.forEach((s) => validos.add(s.id));
+      }
+    });
+    return validos;
+  }
+
+  private resolveRolWhere(identifier: string | number): { id: number } | { codigo: string } {
+    if (typeof identifier === 'number' && Number.isInteger(identifier) && identifier > 0) {
+      return { id: identifier };
+    }
+    const raw = String(identifier).trim();
+    if (/^\d+$/.test(raw)) {
+      return { id: Number(raw) };
+    }
+    return { codigo: raw.toUpperCase() };
+  }
+
   async findAll() {
     const roles = await this.prisma.rol.findMany({
       include: {
@@ -28,7 +50,7 @@ export class RolesService {
           select: { usuarios: true },
         },
       },
-      orderBy: { nombre: 'asc' },
+      orderBy: { id: 'asc' },
     });
 
     return roles.map((r) => {
@@ -40,6 +62,7 @@ export class RolesService {
       }
       return {
         id: r.id,
+        codigo: r.codigo,
         nombre: r.nombre,
         descripcion: r.descripcion,
         modulos,
@@ -51,9 +74,9 @@ export class RolesService {
     });
   }
 
-  async findOne(id: string) {
+  async findOne(idOrCodigo: string | number) {
     const rol = await this.prisma.rol.findUnique({
-      where: { id },
+      where: this.resolveRolWhere(idOrCodigo),
       include: {
         _count: {
           select: { usuarios: true },
@@ -62,7 +85,7 @@ export class RolesService {
     });
 
     if (!rol) {
-      throw new NotFoundException(`Rol con identificador '${id}' no encontrado`);
+      throw new NotFoundException(`Rol con identificador '${idOrCodigo}' no encontrado`);
     }
 
     let modulos: string[] = [];
@@ -74,6 +97,7 @@ export class RolesService {
 
     return {
       id: rol.id,
+      codigo: rol.codigo,
       nombre: rol.nombre,
       descripcion: rol.descripcion,
       modulos,
@@ -84,19 +108,19 @@ export class RolesService {
     };
   }
 
-  async create(dto: CreateRolDto, currentUserId: string = '00000000-0000-0000-0000-000000000001', ip?: string, ua?: string) {
-    const rolId = dto.id.trim().toUpperCase();
+  async create(dto: CreateRolDto, currentUserId: string | number = PORTAL_COLEGIADOS_SYSTEM_USER_ID, ip?: string, ua?: string) {
+    const rolCodigo = dto.codigo.trim().toUpperCase();
 
     const existing = await this.prisma.rol.findUnique({
-      where: { id: rolId },
+      where: { codigo: rolCodigo },
     });
 
     if (existing) {
-      throw new ConflictException(`Ya existe un rol con el código '${rolId}'`);
+      throw new ConflictException(`Ya existe un rol con el código '${rolCodigo}'`);
     }
 
-    // Validar que los módulos existan en el catálogo
-    const modulosValidos = new Set(MODULOS_SISTEMA.map((m) => m.id));
+    // Validar que los módulos existan en el catálogo (incluyendo submódulos)
+    const modulosValidos = this.getTodosLosIdsModulosValidos();
     const modulosInvalidos = dto.modulos.filter((m) => !modulosValidos.has(m));
     if (modulosInvalidos.length > 0) {
       throw new BadRequestException(`Módulos no válidos: ${modulosInvalidos.join(', ')}`);
@@ -104,7 +128,7 @@ export class RolesService {
 
     const rol = await this.prisma.rol.create({
       data: {
-        id: rolId,
+        codigo: rolCodigo,
         nombre: dto.nombre.trim(),
         descripcion: dto.descripcion?.trim() || null,
         modulos: JSON.stringify(dto.modulos),
@@ -116,9 +140,10 @@ export class RolesService {
       userId: currentUserId,
       action: 'CREATE',
       entity: 'rol',
-      entityId: rol.id,
+      entityId: String(rol.id),
       changes: {
         id: { old: null, new: rol.id },
+        codigo: { old: null, new: rol.codigo },
         nombre: { old: null, new: rol.nombre },
         modulos: { old: null, new: dto.modulos },
         activo: { old: null, new: rol.activo },
@@ -130,13 +155,13 @@ export class RolesService {
     return this.findOne(rol.id);
   }
 
-  async update(id: string, dto: UpdateRolDto, currentUserId: string = '00000000-0000-0000-0000-000000000001', ip?: string, ua?: string) {
-    const rol = await this.prisma.rol.findUnique({ where: { id } });
+  async update(idOrCodigo: string | number, dto: UpdateRolDto, currentUserId: string | number = PORTAL_COLEGIADOS_SYSTEM_USER_ID, ip?: string, ua?: string) {
+    const rol = await this.prisma.rol.findUnique({ where: this.resolveRolWhere(idOrCodigo) });
     if (!rol) {
-      throw new NotFoundException(`Rol con identificador '${id}' no encontrado`);
+      throw new NotFoundException(`Rol con identificador '${idOrCodigo}' no encontrado`);
     }
 
-    if (id === 'ADMINISTRADOR') {
+    if (rol.codigo === 'ADMINISTRADOR') {
       if (dto.activo === false) {
         throw new BadRequestException('No se puede desactivar el rol principal ADMINISTRADOR');
       }
@@ -147,7 +172,7 @@ export class RolesService {
 
     let modulosJson = rol.modulos;
     if (dto.modulos) {
-      const modulosValidos = new Set(MODULOS_SISTEMA.map((m) => m.id));
+      const modulosValidos = this.getTodosLosIdsModulosValidos();
       const modulosInvalidos = dto.modulos.filter((m) => !modulosValidos.has(m));
       if (modulosInvalidos.length > 0) {
         throw new BadRequestException(`Módulos no válidos: ${modulosInvalidos.join(', ')}`);
@@ -162,7 +187,7 @@ export class RolesService {
     if (dto.activo !== undefined) dataToUpdate.activo = dto.activo;
 
     const updated = await this.prisma.rol.update({
-      where: { id },
+      where: { id: rol.id },
       data: dataToUpdate,
     });
 
@@ -170,7 +195,7 @@ export class RolesService {
       userId: currentUserId,
       action: 'UPDATE',
       entity: 'rol',
-      entityId: id,
+      entityId: String(rol.id),
       changes: {
         nombre: { old: rol.nombre, new: updated.nombre },
         modulos: { old: rol.modulos, new: updated.modulos },
@@ -180,22 +205,22 @@ export class RolesService {
       userAgent: ua,
     });
 
-    return this.findOne(id);
+    return this.findOne(rol.id);
   }
 
-  async toggleEstado(id: string, currentUserId: string = '00000000-0000-0000-0000-000000000001', ip?: string, ua?: string) {
-    const rol = await this.prisma.rol.findUnique({ where: { id } });
+  async toggleEstado(idOrCodigo: string | number, currentUserId: string | number = PORTAL_COLEGIADOS_SYSTEM_USER_ID, ip?: string, ua?: string) {
+    const rol = await this.prisma.rol.findUnique({ where: this.resolveRolWhere(idOrCodigo) });
     if (!rol) {
-      throw new NotFoundException(`Rol '${id}' no encontrado`);
+      throw new NotFoundException(`Rol '${idOrCodigo}' no encontrado`);
     }
 
-    if (id === 'ADMINISTRADOR') {
+    if (rol.codigo === 'ADMINISTRADOR') {
       throw new BadRequestException('No se puede desactivar el rol ADMINISTRADOR');
     }
 
     const nuevoEstado = !rol.activo;
-    const updated = await this.prisma.rol.update({
-      where: { id },
+    await this.prisma.rol.update({
+      where: { id: rol.id },
       data: { activo: nuevoEstado },
     });
 
@@ -203,7 +228,7 @@ export class RolesService {
       userId: currentUserId,
       action: 'UPDATE',
       entity: 'rol',
-      entityId: id,
+      entityId: String(rol.id),
       changes: {
         activo: { old: rol.activo, new: nuevoEstado },
       },
@@ -211,36 +236,37 @@ export class RolesService {
       userAgent: ua,
     });
 
-    return this.findOne(id);
+    return this.findOne(rol.id);
   }
 
-  async remove(id: string, currentUserId: string = '00000000-0000-0000-0000-000000000001', ip?: string, ua?: string) {
-    if (['ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR'].includes(id)) {
-      throw new BadRequestException(`No se puede eliminar el rol base '${id}' del sistema`);
-    }
-
+  async remove(idOrCodigo: string | number, currentUserId: string | number = PORTAL_COLEGIADOS_SYSTEM_USER_ID, ip?: string, ua?: string) {
     const rol = await this.prisma.rol.findUnique({
-      where: { id },
+      where: this.resolveRolWhere(idOrCodigo),
       include: { _count: { select: { usuarios: true } } },
     });
 
     if (!rol) {
-      throw new NotFoundException(`Rol '${id}' no encontrado`);
+      throw new NotFoundException(`Rol '${idOrCodigo}' no encontrado`);
+    }
+
+    if (['ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR'].includes(rol.codigo)) {
+      throw new BadRequestException(`No se puede eliminar el rol base '${rol.codigo}' del sistema`);
     }
 
     if (rol._count.usuarios > 0) {
       throw new ConflictException(`No se puede eliminar el rol '${rol.nombre}' porque tiene ${rol._count.usuarios} usuario(s) asignado(s)`);
     }
 
-    await this.prisma.rol.delete({ where: { id } });
+    await this.prisma.rol.delete({ where: { id: rol.id } });
 
     await this.auditService.log({
       userId: currentUserId,
       action: 'DELETE',
       entity: 'rol',
-      entityId: id,
+      entityId: String(rol.id),
       changes: {
-        id: { old: id, new: null },
+        id: { old: rol.id, new: null },
+        codigo: { old: rol.codigo, new: null },
         nombre: { old: rol.nombre, new: null },
       },
       ipAddress: ip,

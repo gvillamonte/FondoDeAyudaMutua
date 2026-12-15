@@ -5,6 +5,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { ActualizarEmailConfigDto } from './dto/actualizacion-datos-email-config.dto';
+import {
+  applyEmailTestRedirect,
+  getLocalTestEmailRedirect,
+} from '../common/utils/email-redirect.util';
 
 export function escapeHtml(value: string | null | undefined): string {
   if (value === null || value === undefined) return '';
@@ -145,6 +149,12 @@ export class ActualizacionDatosEmailService {
         },
       });
       this.logger.log(`Servicio SMTP configurado para host: ${host}:${port} (TLS estricto: ${rejectUnauthorized})`);
+      const redirectTo = getLocalTestEmailRedirect(this.configService);
+      if (redirectTo) {
+        this.logger.warn(
+          `[MODO PRUEBA LOCAL] Todos los correos de Actualización de Datos serán redirigidos a ${redirectTo} (etiquetados con [PRUEBA]).`,
+        );
+      }
     } else {
       this.logger.warn(
         'Variables SMTP_HOST, SMTP_USER o SMTP_PASS no configuradas. Los correos se registrarán en modo simulación.',
@@ -883,7 +893,7 @@ export class ActualizacionDatosEmailService {
 
     if (this.transporter) {
       try {
-        const info = await this.transporter.sendMail(mailOptions);
+        const info = await this.sendMailSafe(mailOptions);
         this.logger.log(`✓ Correo de prueba enviado a ${destinatario} (MessageId: ${info.messageId})`);
         return {
           success: true,
@@ -943,7 +953,7 @@ export class ActualizacionDatosEmailService {
 
     if (this.transporter) {
       try {
-        const info = await this.transporter.sendMail(mailOptions);
+        const info = await this.sendMailSafe(mailOptions);
         this.logger.log(`✓ Constancia de actualización enviada a ${datos.email} (MessageId: ${info.messageId})`);
         return true;
       } catch (err: any) {
@@ -956,6 +966,21 @@ export class ActualizacionDatosEmailService {
       );
       return false;
     }
+  }
+
+  private async sendMailSafe(mailOptions: any) {
+    if (!this.transporter) {
+      throw new Error('Transporter SMTP no inicializado');
+    }
+    const { mailOptions: finalOptions, redirected, originalTo, effectiveTo } =
+      applyEmailTestRedirect(this.configService, mailOptions);
+    const info = await this.transporter.sendMail(finalOptions);
+    if (redirected) {
+      this.logger.warn(
+        `[MODO PRUEBA LOCAL] Correo interceptado (original: ${originalTo}) y enviado a ${effectiveTo}.`,
+      );
+    }
+    return info;
   }
 
   private resolveFromAddress(config: ActualizacionEmailConfig): string {
@@ -1031,7 +1056,7 @@ export class ActualizacionDatosEmailService {
 
     if (this.transporter) {
       try {
-        await this.transporter.sendMail(mailOptions);
+        await this.sendMailSafe(mailOptions);
         this.logger.log(`✓ Código OTP enviado a ${params.destino} para CIP ${params.cip}`);
         return { sent: true, simulated: false };
       } catch (err: any) {
@@ -1119,7 +1144,7 @@ export class ActualizacionDatosEmailService {
 
     if (this.transporter) {
       try {
-        await this.transporter.sendMail(mailOptions);
+        await this.sendMailSafe(mailOptions);
         this.logger.log(`✓ Alerta de seguridad enviada al correo anterior ${params.correoAnterior} (CIP ${params.cip})`);
         return true;
       } catch (err: any) {
@@ -1215,7 +1240,7 @@ export class ActualizacionDatosEmailService {
 
     if (this.transporter) {
       try {
-        await this.transporter.sendMail(mailOptions);
+        await this.sendMailSafe(mailOptions);
         return true;
       } catch (err: any) {
         this.logger.error(`Error al enviar notificación de revisión a ${params.destino}: ${err.message}`);

@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import api from '@/lib/api';
+import ConfirmCenterMessage, { showConfirmMessage } from '@/components/common/ConfirmCenterMessage';
 
 interface SubmoduloSistema {
   id: string;
@@ -21,7 +22,8 @@ interface ModuloSistema {
 }
 
 interface RolAdmin {
-  id: string;
+  id: number;
+  codigo: string;
   nombre: string;
   descripcion?: string;
   modulos: string[];
@@ -71,21 +73,31 @@ export default function RolesPage() {
   // Modal Crear / Editar Rol
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [editingRole, setEditingRole] = useState<RolAdmin | null>(null);
-  const [formRoleId, setFormRoleId] = useState('');
+  const [formRoleCodigo, setFormRoleCodigo] = useState('');
   const [formRoleNombre, setFormRoleNombre] = useState('');
   const [formRoleDesc, setFormRoleDesc] = useState('');
   const [formRoleModulos, setFormRoleModulos] = useState<string[]>([]);
   const [formRoleActivo, setFormRoleActivo] = useState(true);
   const [savingRole, setSavingRole] = useState(false);
   const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({});
+  const [searchModuloModal, setSearchModuloModal] = useState('');
+  const [categoriaModuloModal, setCategoriaModuloModal] = useState<'TODOS' | 'PRINCIPAL' | 'OPERATIVO' | 'SISTEMA'>('TODOS');
 
   // Modal Eliminar Rol
   const [showDeleteRoleModal, setShowDeleteRoleModal] = useState(false);
   const [roleToDelete, setRoleToDelete] = useState<RolAdmin | null>(null);
 
-  const showToast = (msg: string, isError = false) => {
+  // Modal Usuarios del Rol y Reseteo de Contraseña
+  const [showUsersRoleModal, setShowUsersRoleModal] = useState(false);
+  const [selectedRoleForUsers, setSelectedRoleForUsers] = useState<RolAdmin | null>(null);
+  const [usersOfRole, setUsersOfRole] = useState<any[]>([]);
+  const [loadingRoleUsers, setLoadingRoleUsers] = useState(false);
+  const [resettingUserId, setResettingUserId] = useState<string | null>(null);
+
+  const showToast = (msg: string, isError = false, subtext?: string) => {
     if (isError) {
       setErrorMsg(msg);
+      showConfirmMessage('error', msg, subtext);
       setTimeout(() => setErrorMsg(null), 5000);
     } else {
       setSuccessMsg(msg);
@@ -113,27 +125,63 @@ export default function RolesPage() {
     fetchRolesAndCatalog();
   }, []);
 
+  // Abrir modal de usuarios del rol
+  const handleOpenUsersRoleModal = async (role: RolAdmin) => {
+    setSelectedRoleForUsers(role);
+    setShowUsersRoleModal(true);
+    setLoadingRoleUsers(true);
+    try {
+      const res = await api.get('/usuarios', { params: { rol: role.codigo, limit: 100 } });
+      setUsersOfRole(res.data?.data || []);
+    } catch {
+      setUsersOfRole([]);
+    } finally {
+      setLoadingRoleUsers(false);
+    }
+  };
+
+  // Resetear contraseña rápido desde el rol a 123456
+  const handleResetPasswordFromRole = async (user: any) => {
+    setResettingUserId(user.id);
+    try {
+      const res = await api.post(`/usuarios/${user.id}/reset-password`);
+      showToast(
+        res.data?.message || `Contraseña de @${user.username.toUpperCase()} restablecida a 123456`,
+        false,
+        'Se le solicitará cambiarla obligatoriamente en su próximo inicio de sesión.'
+      );
+    } catch (err: any) {
+      showToast(err.response?.data?.message || 'Error al restablecer contraseña', true);
+    } finally {
+      setResettingUserId(null);
+    }
+  };
+
   // Abrir modal de rol
   const handleOpenRoleModal = (role?: RolAdmin) => {
+    setSearchModuloModal('');
+    setCategoriaModuloModal('TODOS');
     if (role) {
       setEditingRole(role);
-      setFormRoleId(role.id);
+      setFormRoleCodigo(role.codigo);
       setFormRoleNombre(role.nombre);
       setFormRoleDesc(role.descripcion || '');
       setFormRoleModulos(role.modulos || []);
       setFormRoleActivo(role.activo);
     } else {
       setEditingRole(null);
-      setFormRoleId('');
+      setFormRoleCodigo('');
       setFormRoleNombre('');
       setFormRoleDesc('');
       setFormRoleModulos(['dashboard']);
       setFormRoleActivo(true);
     }
-    // Expandir por defecto módulos con submódulos
+    // Expandir módulos que tienen submódulos seleccionados o FAM si es OPERADOR_FAM
     const initialExpanded: Record<string, boolean> = {};
+    const modulosActivos = role ? (role.modulos || []) : ['dashboard'];
     modulosCatalogo.forEach((m) => {
-      if (m.submodulos && m.submodulos.length > 0) {
+      const tieneSubSeleccionado = m.submodulos?.some((s) => modulosActivos.includes(s.id));
+      if (tieneSubSeleccionado || m.id === 'fam' || m.id === 'dashboard') {
         initialExpanded[m.id] = true;
       }
     });
@@ -212,16 +260,16 @@ export default function RolesPage() {
           modulos: formRoleModulos,
           activo: formRoleActivo,
         });
-        showToast(`Rol '${formRoleNombre}' actualizado correctamente`);
+        showToast(`Rol '${formRoleNombre}' actualizado correctamente`, false, 'Cambios guardados con éxito.');
       } else {
         await api.post('/roles', {
-          id: formRoleId.toUpperCase().trim(),
+          codigo: formRoleCodigo.toUpperCase().trim(),
           nombre: formRoleNombre,
           descripcion: formRoleDesc,
           modulos: formRoleModulos,
           activo: formRoleActivo,
         });
-        showToast(`Rol '${formRoleNombre}' creado exitosamente`);
+        showToast(`Rol '${formRoleNombre}' creado exitosamente`, false, 'Nuevo rol registrado en el sistema.');
       }
       setShowRoleModal(false);
       fetchRolesAndCatalog();
@@ -237,13 +285,18 @@ export default function RolesPage() {
 
   // Toggle estado rápido
   const handleToggleRoleStatus = async (role: RolAdmin) => {
-    if (role.id === 'ADMINISTRADOR' || role.id === 'SUPER_ADMINISTRADOR') {
+    if (role.codigo === 'ADMINISTRADOR' || role.codigo === 'SUPER_ADMINISTRADOR') {
       showToast('No es posible deshabilitar el rol principal de administrador', true);
       return;
     }
     try {
-      await api.patch(`/roles/${role.id}/estado`, { activo: !role.activo });
-      showToast(`Estado del rol '${role.nombre}' actualizado`);
+      const nuevoEstado = !role.activo;
+      await api.patch(`/roles/${role.id}/estado`, { activo: nuevoEstado });
+      showToast(
+        `Estado del rol '${role.nombre}' actualizado`,
+        false,
+        `Ahora el rol se encuentra ${nuevoEstado ? 'Activo' : 'Inactivo'}.`
+      );
       fetchRolesAndCatalog();
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('auth-updated'));
@@ -258,7 +311,7 @@ export default function RolesPage() {
     if (!roleToDelete) return;
     try {
       await api.delete(`/roles/${roleToDelete.id}`);
-      showToast(`Rol '${roleToDelete.nombre}' eliminado correctamente`);
+      showToast(`Rol '${roleToDelete.nombre}' eliminado correctamente`, false, 'El rol ha sido removido del sistema.');
       setShowDeleteRoleModal(false);
       setRoleToDelete(null);
       fetchRolesAndCatalog();
@@ -275,16 +328,39 @@ export default function RolesPage() {
     return roles.filter((r) => {
       const matchSearch =
         r.nombre.toLowerCase().includes(searchRol.toLowerCase()) ||
-        r.id.toLowerCase().includes(searchRol.toLowerCase()) ||
+        r.codigo.toLowerCase().includes(searchRol.toLowerCase()) ||
+        String(r.id).includes(searchRol.trim()) ||
         (r.descripcion || '').toLowerCase().includes(searchRol.toLowerCase());
 
       if (!matchSearch) return false;
       if (filtroAreaRol === 'TODAS') return true;
 
-      const area = getAreaFromRol(r.id, r.descripcion);
+      const area = getAreaFromRol(r.codigo, r.descripcion);
       return area.area === filtroAreaRol;
     });
   }, [roles, searchRol, filtroAreaRol]);
+
+  // Filtrado de módulos en el modal de asignación
+  const modulosModalFiltrados = useMemo(() => {
+    return modulosCatalogo.filter((mod) => {
+      if (categoriaModuloModal !== 'TODOS' && mod.categoria !== categoriaModuloModal) {
+        return false;
+      }
+      if (!searchModuloModal.trim()) return true;
+      const s = searchModuloModal.toLowerCase().trim();
+      const matchParent =
+        mod.nombre.toLowerCase().includes(s) ||
+        mod.id.toLowerCase().includes(s) ||
+        mod.descripcion.toLowerCase().includes(s);
+      const matchSub = mod.submodulos?.some(
+        (sub) =>
+          sub.nombre.toLowerCase().includes(s) ||
+          sub.id.toLowerCase().includes(s) ||
+          (sub.descripcion || '').toLowerCase().includes(s)
+      );
+      return matchParent || matchSub;
+    });
+  }, [modulosCatalogo, categoriaModuloModal, searchModuloModal]);
 
   return (
     <div className="space-y-6">
@@ -361,12 +437,14 @@ export default function RolesPage() {
             const count =
               area.id === 'TODAS'
                 ? roles.length
-                : roles.filter((r) => getAreaFromRol(r.id, r.descripcion).area === area.id).length;
+                : roles.filter((r) => getAreaFromRol(r.codigo, r.descripcion).area === area.id).length;
 
             return (
               <button
                 key={area.id}
-                onClick={() => setFiltroAreaRol(area.id)}
+                onClick={() => {
+                  setFiltroAreaRol(area.id);
+                }}
                 className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all flex items-center gap-1.5 border ${
                   isSelected
                     ? 'bg-[#8f0404] text-white border-[#8f0404] shadow-sm'
@@ -420,13 +498,13 @@ export default function RolesPage() {
               </thead>
               <tbody className="divide-y divide-[#E2E8F0]">
                 {filteredRoles.map((role) => {
-                  const areaInfo = getAreaFromRol(role.id, role.descripcion);
+                  const areaInfo = getAreaFromRol(role.codigo, role.descripcion);
                   return (
                     <tr key={role.id} className="hover:bg-[#F8FAFC] transition-colors">
                       <td className="px-6 py-4">
                         <div className="flex flex-col">
                           <span className="font-bold text-[#1E293B] text-sm">{role.nombre}</span>
-                          <span className="font-mono text-xs text-[#64748B] mt-0.5">{role.id}</span>
+                          <span className="font-mono text-xs text-[#64748B] mt-0.5">#{role.id} · {role.codigo}</span>
                           {role.descripcion && (
                             <span className="text-xs text-[#64748B] mt-1 line-clamp-1">{role.descripcion}</span>
                           )}
@@ -458,20 +536,26 @@ export default function RolesPage() {
                         </div>
                       </td>
                       <td className="px-6 py-4 text-center">
-                        <span className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-slate-100 text-slate-800 font-bold text-xs">
-                          {role.usuariosCount}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenUsersRoleModal(role)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition-all cursor-pointer border border-slate-200 hover:border-[#8f0404] shadow-xs"
+                          title={`Ver usuarios del rol '${role.nombre}' y gestionar/resetear contraseñas`}
+                        >
+                          <span>{role.usuariosCount}</span>
+                          <span className="text-[10px] text-slate-500 font-normal underline">ver</span>
+                        </button>
                       </td>
                       <td className="px-6 py-4 text-center">
                         <button
                           type="button"
                           onClick={() => handleToggleRoleStatus(role)}
-                          disabled={role.id === 'ADMINISTRADOR'}
+                          disabled={role.codigo === 'ADMINISTRADOR'}
                           className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold transition-colors ${
                             role.activo
                               ? 'bg-green-100 text-[#16A34A] hover:bg-green-200'
                               : 'bg-red-100 text-[#DC2626] hover:bg-red-200'
-                          } ${role.id === 'ADMINISTRADOR' ? 'cursor-not-allowed opacity-80' : ''}`}
+                          } ${role.codigo === 'ADMINISTRADOR' ? 'cursor-not-allowed opacity-80' : ''}`}
                         >
                           {role.activo ? 'Activo' : 'Inactivo'}
                         </button>
@@ -487,7 +571,7 @@ export default function RolesPage() {
                               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                             </svg>
                           </button>
-                          {role.id !== 'ADMINISTRADOR' && (
+                          {role.codigo !== 'ADMINISTRADOR' && (
                             <button
                               onClick={() => {
                                 setRoleToDelete(role);
@@ -526,7 +610,9 @@ export default function RolesPage() {
                 </p>
               </div>
               <button
-                onClick={() => setShowRoleModal(false)}
+                onClick={() => {
+                  setShowRoleModal(false);
+                }}
                 className="text-gray-400 hover:text-gray-600 text-xl font-bold p-1 leading-none"
               >
                 &times;
@@ -544,8 +630,8 @@ export default function RolesPage() {
                     required
                     disabled={!!editingRole}
                     placeholder="CODIGO_ROL"
-                    value={formRoleId}
-                    onChange={(e) => setFormRoleId(e.target.value.toUpperCase().replace(/\s+/g, '_'))}
+                    value={formRoleCodigo}
+                    onChange={(e) => setFormRoleCodigo(e.target.value.toUpperCase().replace(/\s+/g, '_'))}
                     className="w-full px-3 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#1E293B] disabled:bg-gray-100 disabled:text-gray-500 font-mono focus:outline-none focus:border-[#8f0404]"
                   />
                   <span className="text-[11px] text-[#64748B] block mt-0.5">En mayúsculas sin espacios</span>
@@ -580,12 +666,12 @@ export default function RolesPage() {
               </div>
 
               {/* SELECCIÓN DE MÓDULOS Y SUBMÓDULOS */}
-              <div className="pt-3 border-t border-[#E2E8F0]">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+              <div className="pt-3 border-t border-[#E2E8F0] space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-bold text-[#1E293B]">Módulos y Submódulos Habilitados</h3>
                     <p className="text-xs text-[#64748B]">
-                      Habilite el módulo completo o seleccione submódulos específicos
+                      Habilite el módulo completo o seleccione submódulos específicos para este rol
                     </p>
                   </div>
                   <div className="flex gap-2">
@@ -606,71 +692,122 @@ export default function RolesPage() {
                   </div>
                 </div>
 
-                <div className="space-y-3 max-h-80 overflow-y-auto p-1">
-                  {modulosCatalogo.map((mod) => {
-                    const isParentChecked = formRoleModulos.includes(mod.id);
-                    const submodulos = mod.submodulos || [];
-                    const hasSubmodulos = submodulos.length > 0;
-                    const isExpanded = expandedModules[mod.id] ?? false;
-
-                    const selectedSubsCount = submodulos.filter((s) => formRoleModulos.includes(s.id)).length;
-
-                    return (
-                      <div
-                        key={mod.id}
-                        className={`rounded-lg border transition-all overflow-hidden ${
-                          isParentChecked || selectedSubsCount > 0
-                            ? 'border-[#8f0404]/60 bg-red-50/20'
-                            : 'border-[#E2E8F0] bg-white'
+                {/* Filtro y Búsqueda en Modal */}
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1">
+                    <input
+                      type="text"
+                      placeholder="Buscar módulo o submódulo (ej: FAM, beneficiarios, pagos, caja...)"
+                      value={searchModuloModal}
+                      onChange={(e) => setSearchModuloModal(e.target.value)}
+                      className="w-full pl-8 pr-3 py-1.5 border border-[#E2E8F0] rounded-md text-xs text-[#1E293B] focus:outline-none focus:border-[#8f0404]"
+                    />
+                    <svg className="w-4 h-4 text-slate-400 absolute left-2.5 top-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                    </svg>
+                  </div>
+                  <div className="flex items-center gap-1 overflow-x-auto pb-1 sm:pb-0">
+                    {(['TODOS', 'OPERATIVO', 'PRINCIPAL', 'SISTEMA'] as const).map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setCategoriaModuloModal(cat)}
+                        className={`px-2.5 py-1 rounded text-[11px] font-semibold whitespace-nowrap border transition-colors ${
+                          categoriaModuloModal === cat
+                            ? 'bg-[#8f0404] text-white border-[#8f0404]'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                         }`}
                       >
-                        {/* Fila del Módulo Principal */}
-                        <div className="p-3 flex items-center justify-between gap-3">
-                          <label className="flex items-center gap-3 cursor-pointer select-none flex-1">
-                            <input
-                              type="checkbox"
-                              checked={isParentChecked}
-                              onChange={() => toggleModuloPadre(mod)}
-                              className="w-4 h-4 text-[#8f0404] border-[#E2E8F0] rounded focus:ring-[#8f0404]"
-                            />
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="text-sm font-bold text-[#1E293B]">{mod.nombre}</span>
-                                <span className="text-[10px] px-1.5 py-0.2 rounded font-mono bg-slate-100 text-slate-600">
-                                  {mod.categoria}
-                                </span>
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-3 max-h-[460px] overflow-y-auto p-1">
+                  {modulosModalFiltrados.length === 0 ? (
+                    <div className="p-8 text-center text-slate-500 text-xs bg-slate-50 rounded-lg border border-dashed border-slate-200">
+                      No se encontraron módulos o permisos con el criterio de búsqueda.
+                    </div>
+                  ) : (
+                    modulosModalFiltrados.map((mod) => {
+                      const isParentChecked = formRoleModulos.includes(mod.id);
+                      const submodulos = mod.submodulos || [];
+                      const hasSubmodulos = submodulos.length > 0;
+                      const isExpanded =
+                        (expandedModules[mod.id] ?? false) || Boolean(searchModuloModal.trim());
+
+                      const selectedSubsCount = submodulos.filter((s) => formRoleModulos.includes(s.id)).length;
+                      const isFamModule = mod.id === 'fam';
+
+                      return (
+                        <div
+                          key={mod.id}
+                          className={`rounded-lg border transition-all overflow-hidden ${
+                            isParentChecked || selectedSubsCount > 0
+                              ? isFamModule
+                                ? 'border-[#8f0404] bg-rose-50/30'
+                                : 'border-[#8f0404]/60 bg-red-50/20'
+                              : 'border-[#E2E8F0] bg-white'
+                          }`}
+                        >
+                          {/* Fila del Módulo Principal */}
+                          <div className="p-3 flex items-center justify-between gap-3">
+                            <label className="flex items-center gap-3 cursor-pointer select-none flex-1">
+                              <input
+                                type="checkbox"
+                                checked={isParentChecked}
+                                onChange={() => toggleModuloPadre(mod)}
+                                className="w-4 h-4 text-[#8f0404] border-[#E2E8F0] rounded focus:ring-[#8f0404]"
+                              />
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="text-sm font-bold text-[#1E293B]">{mod.nombre}</span>
+                                  {isFamModule ? (
+                                    <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-rose-100 text-[#8f0404] border border-rose-300">
+                                      FAM & Asistencia Mutua
+                                    </span>
+                                  ) : (
+                                    <span className="text-[10px] px-1.5 py-0.2 rounded font-mono bg-slate-100 text-slate-600">
+                                      {mod.categoria}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-[#64748B] mt-0.5">{mod.descripcion}</p>
                               </div>
-                              <p className="text-xs text-[#64748B] mt-0.5">{mod.descripcion}</p>
-                            </div>
-                          </label>
+                            </label>
 
-                          <div className="flex items-center gap-2">
-                            {hasSubmodulos && (
-                              <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                                {selectedSubsCount}/{submodulos.length} submódulos
-                              </span>
-                            )}
-                            {hasSubmodulos && (
-                              <button
-                                type="button"
-                                onClick={() => toggleExpand(mod.id)}
-                                className="p-1 hover:bg-slate-100 rounded text-slate-500"
-                                title={isExpanded ? 'Ocultar submódulos' : 'Mostrar submódulos'}
-                              >
-                                <svg
-                                  className={`w-4 h-4 transform transition-transform ${isExpanded ? 'rotate-180' : ''}`}
-                                  fill="none"
-                                  viewBox="0 0 24 24"
-                                  stroke="currentColor"
+                            <div className="flex items-center gap-2">
+                              {hasSubmodulos && (
+                                <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                                  selectedSubsCount > 0
+                                    ? 'bg-rose-100 text-[#8f0404] font-bold'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}>
+                                  {selectedSubsCount}/{submodulos.length} submódulos
+                                </span>
+                              )}
+                              {hasSubmodulos && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpand(mod.id)}
+                                  className="p-1 hover:bg-slate-100 rounded text-slate-500"
+                                  title={isExpanded ? 'Ocultar submódulos' : 'Mostrar submódulos'}
                                 >
-                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                                </svg>
-                              </button>
-                            )}
+                                  <svg
+                                    className={`w-4 h-4 transform transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+                                    fill="none"
+                                    viewBox="0 0 24 24"
+                                    stroke="currentColor"
+                                  >
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                                  </svg>
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
 
-                        {/* Lista de Submódulos Desplegables */}
+                          {/* Lista de Submódulos Desplegables */}
                         {hasSubmodulos && isExpanded && (
                           <div className="bg-[#F8FAFC] border-t border-[#E2E8F0] p-3 space-y-2 pl-8">
                             {submodulos.map((sub) => {
@@ -706,7 +843,7 @@ export default function RolesPage() {
                         )}
                       </div>
                     );
-                  })}
+                  }))}
                 </div>
               </div>
 
@@ -715,7 +852,7 @@ export default function RolesPage() {
                   type="checkbox"
                   id="roleActivoCheck"
                   checked={formRoleActivo}
-                  disabled={editingRole?.id === 'ADMINISTRADOR'}
+                  disabled={editingRole?.codigo === 'ADMINISTRADOR'}
                   onChange={(e) => setFormRoleActivo(e.target.checked)}
                   className="w-4 h-4 text-[#8f0404] border-[#E2E8F0] rounded focus:ring-[#8f0404]"
                 />
@@ -727,7 +864,9 @@ export default function RolesPage() {
               <div className="pt-4 border-t border-[#E2E8F0] flex items-center justify-end gap-3">
                 <button
                   type="button"
-                  onClick={() => setShowRoleModal(false)}
+                  onClick={() => {
+                    setShowRoleModal(false);
+                  }}
                   className="px-4 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#64748B] hover:bg-[#F8FAFC]"
                 >
                   Cancelar
@@ -756,7 +895,7 @@ export default function RolesPage() {
               <h3 className="text-base font-bold text-[#1E293B]">Confirmar Eliminación de Rol</h3>
             </div>
             <p className="text-sm text-[#64748B]">
-              ¿Está seguro de eliminar el rol <strong className="text-[#1E293B]">{roleToDelete.nombre}</strong> ({roleToDelete.id})?
+              ¿Está seguro de eliminar el rol <strong className="text-[#1E293B]">{roleToDelete.nombre}</strong> ({roleToDelete.codigo})?
             </p>
             {roleToDelete.usuariosCount > 0 && (
               <p className="text-xs text-[#DC2626] bg-red-50 p-2.5 rounded border border-red-200">
@@ -765,7 +904,9 @@ export default function RolesPage() {
             )}
             <div className="pt-2 flex justify-end gap-3">
               <button
-                onClick={() => setShowDeleteRoleModal(false)}
+                onClick={() => {
+                  setShowDeleteRoleModal(false);
+                }}
                 className="px-4 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#64748B] hover:bg-[#F8FAFC]"
               >
                 Cancelar
@@ -776,6 +917,91 @@ export default function RolesPage() {
                 className="px-4 py-2 bg-[#DC2626] text-white rounded-md text-sm font-medium hover:bg-red-700 disabled:opacity-50 transition-colors shadow-sm"
               >
                 Eliminar Rol
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* MODAL: USUARIOS DEL ROL Y RESETEO DE CONTRASEÑA */}
+      {showUsersRoleModal && selectedRoleForUsers && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-lg border border-[#E2E8F0] shadow-xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-[#E2E8F0] flex items-center justify-between bg-[#F8FAFC]">
+              <div>
+                <h2 className="text-base font-bold text-[#1E293B]">
+                  Usuarios con Rol: {selectedRoleForUsers.nombre}
+                </h2>
+                <p className="text-xs text-[#64748B] mt-0.5">
+                  Restablezca la contraseña a <strong className="text-[#8f0404]">123456</strong> para cualquiera de los usuarios de este rol
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setShowUsersRoleModal(false);
+                }}
+                className="text-gray-400 hover:text-gray-600 text-xl font-bold p-1 leading-none"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1">
+              {loadingRoleUsers ? (
+                <div className="py-10 text-center text-slate-500 text-sm">
+                  <div className="w-6 h-6 border-2 border-[#8f0404] border-t-transparent rounded-full animate-spin mx-auto mb-2" />
+                  Cargando usuarios...
+                </div>
+              ) : usersOfRole.length === 0 ? (
+                <div className="py-8 text-center text-slate-500 text-sm">
+                  No hay usuarios asignados actualmente a este rol.
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {usersOfRole.map((u) => (
+                    <div key={u.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-sm text-[#1E293B]">{u.nombreCompleto}</span>
+                          <span className={`px-2 py-0.2 rounded-full text-[10px] font-semibold ${u.activo ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                            {u.activo ? 'Activo' : 'Inactivo'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-500">
+                          <span className="font-mono font-bold text-slate-700">@{u.username.toUpperCase()}</span>
+                          <span>•</span>
+                          <span>{u.email}</span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <button
+                          type="button"
+                          disabled={resettingUserId === u.id}
+                          onClick={() => handleResetPasswordFromRole(u)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-md text-xs font-bold transition-colors disabled:opacity-50 shadow-xs"
+                          title="Restablecer contraseña a 123456 y obligar cambio en próximo login"
+                        >
+                          <svg className="w-3.5 h-3.5 text-amber-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z" />
+                          </svg>
+                          {resettingUserId === u.id ? 'Restableciendo...' : 'Resetear a 123456'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 border-t border-[#E2E8F0] bg-[#F8FAFC] flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowUsersRoleModal(false);
+                }}
+                className="px-4 py-2 border border-[#E2E8F0] rounded-md text-sm text-[#64748B] hover:bg-white"
+              >
+                Cerrar
               </button>
             </div>
           </div>

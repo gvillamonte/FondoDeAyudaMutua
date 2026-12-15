@@ -14,10 +14,12 @@ import { PrismaService } from '../prisma/prisma.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import * as crypto from 'crypto';
+import { applyEmailTestRedirect } from '../common/utils/email-redirect.util';
+import { parseUserId } from '../common/utils/user-id.util';
 
 const MOCK_USERS: Record<string, any> = {
   admin: {
-    id: '00000000-0000-0000-0000-000000000001',
+    id: 2,
     username: 'admin',
     email: 'admin@sistemacip.pe',
     nombreCompleto: 'Administrador del Sistema',
@@ -26,7 +28,7 @@ const MOCK_USERS: Record<string, any> = {
     passwordHash: '$2b$10$abcdefghijklmnopqrstuuPFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop',
   },
   operador1: {
-    id: '00000000-0000-0000-0000-000000000002',
+    id: 4,
     username: 'operador1',
     email: 'operador@sistemacip.pe',
     nombreCompleto: 'Operador de Pagos',
@@ -35,7 +37,7 @@ const MOCK_USERS: Record<string, any> = {
     passwordHash: '$2b$10$abcdefghijklmnopqrstuuPFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop',
   },
   auditor1: {
-    id: '00000000-0000-0000-0000-000000000003',
+    id: 3,
     username: 'auditor1',
     email: 'auditor@sistemacip.pe',
     nombreCompleto: 'Auditor del Sistema',
@@ -81,19 +83,36 @@ export class AuthService {
   async login(dto: LoginDto) {
     let usuario: any = null;
     const cleanIdentifier = (dto.username || '').trim();
+    const cleanLower = cleanIdentifier.toLowerCase();
+    const cleanUpper = cleanIdentifier.toUpperCase();
 
     if (this.prisma.databaseAvailable) {
       usuario = await this.prisma.usuario.findFirst({
         where: {
           OR: [
             { username: cleanIdentifier },
+            { username: cleanLower },
+            { username: cleanUpper },
             { email: cleanIdentifier },
+            { email: cleanLower },
+            { email: cleanUpper },
           ],
         },
-        include: { rolInfo: true },
+        include: {
+          rolInfo: true,
+          local: {
+            select: {
+              id: true,
+              codigo: true,
+              nombre: true,
+              almacenId: true,
+              almacen: { select: { id: true, codigo: true, nombre: true } },
+            },
+          },
+        },
       });
     } else {
-      usuario = MOCK_USERS[cleanIdentifier.toLowerCase()] || null;
+      usuario = MOCK_USERS[cleanLower] || null;
       if (usuario) {
         const mockPasswordHash = await bcrypt.hash('Admin123!', 10);
         usuario = { ...usuario, passwordHash: mockPasswordHash };
@@ -117,9 +136,10 @@ export class AuthService {
       });
     }
 
+    const rolCodigo = usuario.rolInfo?.codigo || usuario.rol || '';
     const defaultAllModulos = [
       'dashboard', 'colegiados', 'actualizacion-datos', 'beneficios', 'pagos',
-      'caja', 'tesoreria', 'fam', 'reportes', 'configuraciones', 'auditoria', 'usuarios'
+      'caja', 'tesoreria', 'fam', 'almacen', 'reportes', 'configuraciones', 'auditoria', 'usuarios'
     ];
     let modulos: string[] = [];
     if (usuario.rolInfo?.modulos) {
@@ -128,53 +148,81 @@ export class AuthService {
       } catch {
         modulos = defaultAllModulos;
       }
-    } else if (usuario.rol === 'ADMINISTRADOR' || usuario.rol === 'SUPER_ADMINISTRADOR') {
+    } else if (rolCodigo === 'ADMINISTRADOR' || rolCodigo === 'SUPER_ADMINISTRADOR') {
       modulos = defaultAllModulos;
     }
 
-    const tokens = await this.generateTokens(usuario.id, usuario.username, usuario.rol);
+    const tokens = await this.generateTokens(usuario.id, usuario.username, rolCodigo);
 
     return {
       usuario: {
         id: usuario.id,
-        username: usuario.username,
+        username: (usuario.username || '').toUpperCase(),
         email: usuario.email,
         nombreCompleto: usuario.nombreCompleto,
-        rol: usuario.rol,
+        rolId: usuario.rolId ?? usuario.rolInfo?.id ?? null,
+        rol: rolCodigo,
         debeCambiarPassword: Boolean(usuario.debeCambiarPassword),
         modulos,
+        localId: usuario.localId ?? null,
+        localCodigo: usuario.local?.codigo ?? null,
+        localNombre: usuario.local?.nombre ?? null,
+        almacenId: usuario.local?.almacenId ?? null,
+        almacenNombre: usuario.local?.almacen?.nombre ?? null,
       },
       ...tokens,
     };
   }
 
-  async getProfile(userId: string) {
+  async getProfile(userId: string | number) {
     const defaultAllModulos = [
       'dashboard', 'colegiados', 'actualizacion-datos', 'beneficios', 'pagos',
-      'caja', 'tesoreria', 'fam', 'reportes', 'configuraciones', 'auditoria', 'usuarios'
+      'caja', 'tesoreria', 'fam', 'almacen', 'reportes', 'configuraciones', 'auditoria', 'usuarios'
     ];
 
     if (!this.prisma.databaseAvailable) {
       return {
-        id: userId,
-        username: 'admin',
+        id: parseUserId(userId) ?? 2,
+        username: 'ADMIN',
         email: 'admin@sistemacip.pe',
         nombreCompleto: 'Administrador del Sistema',
         rol: 'ADMINISTRADOR',
         debeCambiarPassword: false,
         modulos: defaultAllModulos,
+        localId: null,
+        localCodigo: null,
+        localNombre: null,
+        almacenId: null,
+        almacenNombre: null,
       };
     }
 
+    const numericUserId = parseUserId(userId);
+    if (numericUserId === null) {
+      throw new UnauthorizedException('Sesión inválida. Inicie sesión nuevamente.');
+    }
+
     const usuario = await this.prisma.usuario.findUnique({
-      where: { id: userId },
-      include: { rolInfo: true },
+      where: { id: numericUserId },
+      include: {
+        rolInfo: true,
+        local: {
+          select: {
+            id: true,
+            codigo: true,
+            nombre: true,
+            almacenId: true,
+            almacen: { select: { id: true, codigo: true, nombre: true } },
+          },
+        },
+      },
     });
 
     if (!usuario) {
       throw new UnauthorizedException('Usuario no encontrado');
     }
 
+    const rolCodigo = usuario.rolInfo?.codigo || '';
     let modulos: string[] = [];
     if (usuario.rolInfo?.modulos) {
       try {
@@ -182,18 +230,24 @@ export class AuthService {
       } catch {
         modulos = defaultAllModulos;
       }
-    } else if (usuario.rol === 'ADMINISTRADOR' || usuario.rol === 'SUPER_ADMINISTRADOR') {
+    } else if (rolCodigo === 'ADMINISTRADOR' || rolCodigo === 'SUPER_ADMINISTRADOR') {
       modulos = defaultAllModulos;
     }
 
     return {
       id: usuario.id,
-      username: usuario.username,
+      username: (usuario.username || '').toUpperCase(),
       email: usuario.email,
       nombreCompleto: usuario.nombreCompleto,
-      rol: usuario.rol,
+      rolId: usuario.rolId ?? usuario.rolInfo?.id ?? null,
+      rol: rolCodigo,
       debeCambiarPassword: Boolean(usuario.debeCambiarPassword),
       modulos,
+      localId: (usuario as any).localId ?? null,
+      localCodigo: (usuario as any).local?.codigo ?? null,
+      localNombre: (usuario as any).local?.nombre ?? null,
+      almacenId: (usuario as any).local?.almacenId ?? null,
+      almacenNombre: (usuario as any).local?.almacen?.nombre ?? null,
     };
   }
 
@@ -208,25 +262,35 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(dto.password, 12);
-    const userId = '00000000-0000-0000-0000-' + Date.now().toString().padStart(12, '0');
+    const mockUserId = Math.floor(Date.now() % 1000000) + 1000;
 
     if (this.prisma.databaseAvailable) {
+      const rawRol = String(dto.rol || '').trim();
+      const rolEntity = await this.prisma.rol.findUnique({
+        where: /^\d+$/.test(rawRol) ? { id: Number(rawRol) } : { codigo: rawRol.toUpperCase() },
+      });
+      if (!rolEntity) {
+        throw new BadRequestException(`El rol '${dto.rol}' no existe en el sistema`);
+      }
+
       const usuario = await this.prisma.usuario.create({
         data: {
           username: dto.username,
           email: dto.email,
           passwordHash,
           nombreCompleto: dto.nombreCompleto,
-          rol: dto.rol,
+          rolId: rolEntity.id,
         },
+        include: { rolInfo: true },
       });
-      const tokens = await this.generateTokens(usuario.id, usuario.username, usuario.rol);
-      return { usuario: { id: usuario.id, username: usuario.username, email: usuario.email, nombreCompleto: usuario.nombreCompleto, rol: usuario.rol }, ...tokens };
+      const rolCodigo = usuario.rolInfo?.codigo || rolEntity.codigo;
+      const tokens = await this.generateTokens(usuario.id, usuario.username, rolCodigo);
+      return { usuario: { id: usuario.id, username: usuario.username, email: usuario.email, nombreCompleto: usuario.nombreCompleto, rolId: usuario.rolId, rol: rolCodigo }, ...tokens };
     }
 
-    const tokens = await this.generateTokens(userId, dto.username, dto.rol);
+    const tokens = await this.generateTokens(mockUserId, dto.username, dto.rol);
     return {
-      usuario: { id: userId, username: dto.username, email: dto.email, nombreCompleto: dto.nombreCompleto, rol: dto.rol },
+      usuario: { id: mockUserId, username: dto.username, email: dto.email, nombreCompleto: dto.nombreCompleto, rol: dto.rol },
       ...tokens,
     };
   }
@@ -245,7 +309,7 @@ export class AuthService {
     const tokenHash = this.hashToken(refreshToken);
     const storedToken = await this.prisma.refreshToken.findFirst({
       where: { tokenHash, revoked: false, expiresAt: { gt: new Date() } },
-      include: { usuario: true },
+      include: { usuario: { include: { rolInfo: true } } },
     });
 
     if (!storedToken) {
@@ -253,33 +317,40 @@ export class AuthService {
     }
 
     await this.prisma.refreshToken.update({ where: { id: storedToken.id }, data: { revoked: true } });
-    return this.generateTokens(storedToken.usuario.id, storedToken.usuario.username, storedToken.usuario.rol);
+    return this.generateTokens(storedToken.usuario.id, storedToken.usuario.username, storedToken.usuario.rolInfo?.codigo || '');
   }
 
-  async logout(userId: string) {
+  async logout(userId: string | number) {
     if (this.prisma.databaseAvailable) {
-      await this.prisma.refreshToken.updateMany({ where: { userId, revoked: false }, data: { revoked: true } });
+      const numericUserId = parseUserId(userId);
+      if (numericUserId !== null) {
+        await this.prisma.refreshToken.updateMany({ where: { userId: numericUserId, revoked: false }, data: { revoked: true } });
+      }
     }
   }
 
-  private async generateTokens(userId: string, username: string, rol: string) {
-    const payload = { sub: userId, username, rol };
+  private async generateTokens(userId: number | string, username: string, rol: string) {
+    const sub = String(userId);
+    const payload = { sub, username, rol };
     const [accessToken, refreshToken] = await Promise.all([
       this.jwtService.signAsync(payload, { expiresIn: this.configService.get<string>('JWT_EXPIRATION', '15m') }),
       this.jwtService.signAsync(payload, { secret: this.configService.get<string>('JWT_REFRESH_SECRET'), expiresIn: this.configService.get<string>('JWT_REFRESH_EXPIRATION', '7d') }),
     ]);
 
     if (this.prisma.databaseAvailable) {
-      const tokenHash = this.hashToken(refreshToken);
-      const expiresAt = new Date();
-      expiresAt.setDate(expiresAt.getDate() + 7);
-      await this.prisma.refreshToken.create({ data: { userId, tokenHash, expiresAt } });
+      const numericUserId = parseUserId(userId);
+      if (numericUserId !== null) {
+        const tokenHash = this.hashToken(refreshToken);
+        const expiresAt = new Date();
+        expiresAt.setDate(expiresAt.getDate() + 7);
+        await this.prisma.refreshToken.create({ data: { userId: numericUserId, tokenHash, expiresAt } });
+      }
     }
 
     return { accessToken, refreshToken };
   }
 
-  async cambiarPasswordObligatorio(userId: string, newPassword: string) {
+  async cambiarPasswordObligatorio(userId: string | number, newPassword: string) {
     if (!newPassword || newPassword.length < 8) {
       throw new BadRequestException('La nueva contraseña debe tener al menos 8 caracteres');
     }
@@ -288,14 +359,19 @@ export class AuthService {
       return { success: true, message: 'Contraseña actualizada correctamente.' };
     }
 
-    const usuario = await this.prisma.usuario.findUnique({ where: { id: userId } });
+    const numericUserId = parseUserId(userId);
+    if (numericUserId === null) {
+      throw new UnauthorizedException('Sesión inválida');
+    }
+
+    const usuario = await this.prisma.usuario.findUnique({ where: { id: numericUserId } });
     if (!usuario) {
       throw new NotFoundException('Usuario no encontrado');
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 10);
     await this.prisma.usuario.update({
-      where: { id: userId },
+      where: { id: numericUserId },
       data: {
         passwordHash,
         debeCambiarPassword: false,
@@ -512,14 +588,25 @@ export class AuthService {
 </html>
       `;
 
-      await this.transporter.sendMail({
-        from: fromName,
-        to: destinatario,
-        subject: 'Recuperación de Contraseña — Colegio de Ingenieros del Perú',
-        html,
-      });
+      const { mailOptions, redirected, originalTo, effectiveTo } = applyEmailTestRedirect(
+        this.configService,
+        {
+          from: fromName,
+          to: destinatario,
+          subject: 'Recuperación de Contraseña — Colegio de Ingenieros del Perú',
+          html,
+        },
+      );
 
-      this.logger.log(`Correo de recuperación enviado exitosamente a: ${destinatario}`);
+      await this.transporter.sendMail(mailOptions);
+
+      if (redirected) {
+        this.logger.warn(
+          `[MODO PRUEBA LOCAL] Correo de recuperación interceptado (original: ${originalTo}) y enviado a ${effectiveTo}.`,
+        );
+      } else {
+        this.logger.log(`Correo de recuperación enviado exitosamente a: ${destinatario}`);
+      }
     } catch (err: any) {
       this.logger.error(`Error al enviar correo de recuperación a ${destinatario}: ${err.message}`);
     }

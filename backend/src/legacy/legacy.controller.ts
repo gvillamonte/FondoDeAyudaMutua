@@ -5,6 +5,21 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 
+const ROLES_LECTURA_COLEGIADOS = [
+  'ADMINISTRADOR',
+  'SUPER_ADMINISTRADOR',
+  'OPERADOR_PAGOS',
+  'AUDITOR',
+  'OPERADOR_FAM',
+  'SUPERVISOR_FAM',
+  'MESA_PARTES',
+  'CAJERO',
+  'TESORERIA',
+  'ALMACENERO',
+  'SOPORTE_TI',
+  'DIRECTORIO',
+];
+
 @ApiTags('Colegiados (Legado)')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -13,7 +28,7 @@ export class LegacyController {
   constructor(private legacyService: LegacyService) {}
 
   @Get('search')
-  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR')
+  @Roles(...ROLES_LECTURA_COLEGIADOS)
   @ApiOperation({ summary: 'Buscar colegiados en sistema legado (READ-ONLY)' })
   async search(
     @Query('search') search?: string,
@@ -28,21 +43,21 @@ export class LegacyController {
   }
 
   @Get(':id')
-  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR')
+  @Roles(...ROLES_LECTURA_COLEGIADOS)
   @ApiOperation({ summary: 'Obtener colegiado por ID (READ-ONLY)' })
   async getById(@Param('id') id: string) {
     return this.legacyService.getColegiadoById(id);
   }
 
   @Get('numero/:numero')
-  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR')
+  @Roles(...ROLES_LECTURA_COLEGIADOS)
   @ApiOperation({ summary: 'Obtener colegiado por numero de colegiatura (READ-ONLY)' })
   async getByNumero(@Param('numero') numero: string) {
     return this.legacyService.getColegiadoByNumero(numero);
   }
 
   @Get(':id/cuotas')
-  @Roles('ADMINISTRADOR', 'OPERADOR_PAGOS', 'AUDITOR')
+  @Roles(...ROLES_LECTURA_COLEGIADOS)
   @ApiOperation({ summary: 'Obtener cuotas de colegiatura (READ-ONLY)' })
   async getCuotas(@Param('id') id: string) {
     return this.legacyService.getCuotasColegiado(id);

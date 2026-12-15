@@ -1,4 +1,5 @@
-import { IsString, IsEmail, MinLength, MaxLength, Matches, IsOptional, IsBoolean } from 'class-validator';
+import { IsString, IsEmail, MinLength, MaxLength, Matches, IsOptional, IsBoolean, IsInt, Min } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export const PASSWORD_REGEX = /^(?=.*[a-zA-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?`~]).{8,}$/;
@@ -37,4 +38,17 @@ export class CreateUsuarioDto {
   @IsOptional()
   @IsBoolean()
   activo?: boolean;
+
+  @ApiPropertyOptional({
+    example: 1,
+    nullable: true,
+    description: 'ID de la Sede / Local a la que pertenece el usuario (opcional; null = todas las sedes)',
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === null || value === undefined || value === '' ? null : Number(value),
+  )
+  @IsInt({ message: 'La sede seleccionada no es válida' })
+  @Min(1, { message: 'La sede seleccionada no es válida' })
+  localId?: number | null;
 }

@@ -60,6 +60,25 @@ interface DistintivoWorkspaceProps {
   ocultarTabs?: boolean;
 }
 
+const getInitialFechaHoyLimaAdmin = () => {
+  if (typeof window === 'undefined') return '';
+  try {
+    const raw = localStorage.getItem('user');
+    if (!raw) return '';
+    const parsed = JSON.parse(raw);
+    const rolUp = String(parsed?.rol || '').toUpperCase();
+    if (rolUp === 'ADMINISTRADOR' || rolUp === 'SUPER_ADMINISTRADOR') {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Lima',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
+    }
+  } catch {}
+  return '';
+};
+
 export default function DistintivoWorkspace({
   vistaInicial = 'entrega',
   ocultarTabs = false,
@@ -218,8 +237,9 @@ export default function DistintivoWorkspace({
   const [fltCip, setFltCip] = useState('');
   const [fltNombre, setFltNombre] = useState('');
   const [fltCapitulo, setFltCapitulo] = useState('');
-  const [fltFechaDesde, setFltFechaDesde] = useState('');
-  const [fltFechaHasta, setFltFechaHasta] = useState('');
+  const [fltFechaDesde, setFltFechaDesde] = useState<string>(() => getInitialFechaHoyLimaAdmin());
+  const [fltFechaHasta, setFltFechaHasta] = useState<string>(() => getInitialFechaHoyLimaAdmin());
+  const defaultFechaAdminAplicadaRef = useRef(false);
   const [fltEstado, setFltEstado] = useState<'TODOS' | 'ENTREGADO' | 'ANULADO'>(
     vistaInicial === 'reporte' ? 'ENTREGADO' : 'TODOS',
   );
@@ -253,7 +273,22 @@ export default function DistintivoWorkspace({
         const stored = localStorage.getItem('user');
         if (stored) {
           const parsed = JSON.parse(stored);
-          setRolUsuario(String(parsed.rol || '').toUpperCase());
+          const rolUp = String(parsed.rol || '').toUpperCase();
+          setRolUsuario(rolUp);
+          if (
+            !defaultFechaAdminAplicadaRef.current &&
+            (rolUp === 'ADMINISTRADOR' || rolUp === 'SUPER_ADMINISTRADOR')
+          ) {
+            defaultFechaAdminAplicadaRef.current = true;
+            const hoyLima = new Intl.DateTimeFormat('en-CA', {
+              timeZone: 'America/Lima',
+              year: 'numeric',
+              month: '2-digit',
+              day: '2-digit',
+            }).format(new Date());
+            setFltFechaDesde((prev) => prev || hoyLima);
+            setFltFechaHasta((prev) => prev || hoyLima);
+          }
           const locId = parsed.localId ? Number(parsed.localId) : null;
           setUsuarioLocalId(Number.isFinite(locId) && locId && locId > 0 ? locId : null);
           setUsuarioLocalNombre(parsed.localNombre ? String(parsed.localNombre) : null);
@@ -1583,8 +1618,8 @@ export default function DistintivoWorkspace({
   }, [buildReporteParams, rolUsuario]);
 
   useEffect(() => {
-    if (tab === 'reporte') cargarReporte();
-  }, [tab, cargarReporte]);
+    if (tab === 'reporte' && rolUsuario) cargarReporte();
+  }, [tab, rolUsuario, cargarReporte]);
 
   const handleExportar = async (formato: 'excel' | 'pdf' | 'csv') => {
     setExportando(formato);
@@ -4135,12 +4170,25 @@ export default function DistintivoWorkspace({
                             <tr className="table-header border-b border-border-main">
                               <th className="py-2 px-3">Producto</th>
                               <th className="py-2 px-3 text-center w-24">Cantidad</th>
+                              <th className="py-2 px-3 text-center w-36">Stock / Queda</th>
                               <th className="py-2 px-3">Código QR / Serie / Ref. (Opcional)</th>
                               <th className="py-2 px-3 text-right w-20">Acción</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-border-main bg-white">
-                            {productosSeleccionados.map((item) => (
+                            {productosSeleccionados.map((item) => {
+                              const prodInfo = catalogos?.productos.find((p) => p.id === item.productoId);
+                              const sinControlStock = prodInfo?.usaStock === false;
+                              const stockActual = sinControlStock
+                                ? null
+                                : almacenId
+                                  ? (prodInfo?.stockPorAlmacen?.[almacenId] ?? 0)
+                                  : 0;
+                              const stockQueda =
+                                stockActual === null
+                                  ? null
+                                  : stockActual - (descontarStock && Boolean(almacenId) ? Number(item.cantidad || 1) : 0);
+                              return (
                               <tr key={item.productoId}>
                                 <td className="py-2 px-3">
                                   <div className="font-semibold text-text-main">
@@ -4163,6 +4211,28 @@ export default function DistintivoWorkspace({
                                     }
                                     className="input-field py-1 px-2 text-xs text-center font-mono"
                                   />
+                                </td>
+                                <td className="py-2 px-3 text-center font-mono">
+                                  {sinControlStock ? (
+                                    <span className="text-[11px] text-slate-500">Sin control</span>
+                                  ) : (
+                                    <div className="space-y-0.5">
+                                      <div className="text-[11px] text-text-sec">
+                                        Actual: <strong>{stockActual}</strong>
+                                      </div>
+                                      <div
+                                        className={`text-[11px] font-bold ${
+                                          (stockQueda ?? 0) < 0
+                                            ? 'text-error'
+                                            : (stockQueda ?? 0) === 0
+                                              ? 'text-warning'
+                                              : 'text-success'
+                                        }`}
+                                      >
+                                        Queda: {stockQueda} {item.unidadBaseAbreviatura}
+                                      </div>
+                                    </div>
+                                  )}
                                 </td>
                                 <td className="py-2 px-3">
                                   <input
@@ -4188,7 +4258,8 @@ export default function DistintivoWorkspace({
                                   </button>
                                 </td>
                               </tr>
-                            ))}
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>

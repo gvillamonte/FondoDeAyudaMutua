@@ -571,7 +571,7 @@ export class DistintivoService {
         'FRACCIONAMIENTO',
         'TEMPORAL',
         'SUSPENDIDO',
-        'MOROSO',
+        'CON DEUDA',
       ],
     };
   }
@@ -1205,7 +1205,7 @@ export class DistintivoService {
         derivarACaja = true;
         pushBloqueo(
           'DEUDA_ORDINARIO',
-          'MOROSO',
+          'CON DEUDA',
           'Ordinario con pagos pendientes hasta Noviembre 2026 — Entrega bloqueada',
           `Último pago registrado: ${fechaUltPagoIso || 'Sin pagos registrados'}. Se requiere estar pagado hasta ${campana.fechaCorteOrdinario} (Noviembre 2026). Adeuda ${mesesAdeudados} cuota(s) mensual(es) estimada(s) por S/ ${deudaOrdinaria.toFixed(2)} (S/ ${campana.cuotaMensualRef.toFixed(2)}/mes). Para pagar o regularizar, el colegiado debe acercarse al módulo de Caja.`,
           {

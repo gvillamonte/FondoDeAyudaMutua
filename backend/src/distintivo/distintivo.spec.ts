@@ -172,7 +172,7 @@ describe('DistintivoService & DistintivoReporteService', () => {
     );
 
     expect(res.elegible).toBe(false);
-    expect(res.condicionDetectada).toBe('MOROSO');
+    expect(res.condicionDetectada).toBe('CON DEUDA');
     expect(res.mesesAdeudados).toBe(3);
     expect(res.montoAdeudado).toBe(66);
     expect(res.derivarACaja).toBe(true);

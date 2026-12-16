@@ -2550,103 +2550,125 @@ export class DistintivoReporteService {
     );
     cursorY -= 12;
 
-    const boxH = 108;
+    const boxH = 114;
     const boxY = cursorY - boxH;
-    const boxGap = 8;
-    const col1W = 192;
-    const col2W = 192;
-    const col3W = contentW - col1W - col2W - boxGap * 2;
+    const boxGap = 10;
+    const colLeftW = 308;
+    const colRightW = contentW - colLeftW - boxGap;
 
-    // Recuadro 1: Nombre Completo (bordes ligeramente redondeados)
-    drawRoundedRect(margin, boxY, col1W, boxH, 5, {
+    // Bloque Izquierdo/Central: Operador / Quien Entrega (Nombre, Firma Física y Huella Digital)
+    drawRoundedRect(margin, boxY, colLeftW, boxH, 5, {
       color: cWhite,
       borderColor: cBorder,
       borderWidth: 0.7,
     });
-    drawRoundedRect(margin, boxY + boxH - 18, col1W, 18, 4, {
+    drawRoundedRect(margin, boxY + boxH - 18, colLeftW, 18, 4, {
       color: cBgHeader,
       borderColor: cBorder,
       borderWidth: 0.7,
     });
-    page.drawText('NOMBRE COMPLETO DEL USUARIO', {
+    page.drawText('OPERADOR / RESPONSABLE DE ENTREGA (FIRMA Y HUELLA)', {
       x: margin + 8,
       y: boxY + boxH - 12,
-      size: 6.9,
+      size: 6.8,
       font: fontBold,
       color: cSlateHeader,
     });
-    page.drawText(truncatePdfText(usuario.nombreCompleto, 32), {
-      x: margin + 8,
-      y: boxY + boxH - 42,
-      size: 8.4,
+
+    // Datos y línea de firma a la izquierda del bloque
+    const fpW = 68;
+    const fpH = 78;
+    const fpX = margin + colLeftW - fpW - 10;
+    const fpY = boxY + 10;
+    const sigAreaW = fpX - (margin + 10) - 10;
+
+    page.drawText(truncatePdfText(usuario.nombreCompleto, 36), {
+      x: margin + 10,
+      y: boxY + boxH - 32,
+      size: 8.2,
       font: fontBold,
       color: cTextMain,
     });
+    page.drawText('DNI / Cargo: ____________________________', {
+      x: margin + 10,
+      y: boxY + boxH - 46,
+      size: 7.0,
+      font: fontRegular,
+      color: cTextSec,
+    });
     page.drawLine({
       start: { x: margin + 10, y: boxY + 24 },
-      end: { x: margin + col1W - 10, y: boxY + 24 },
+      end: { x: margin + 10 + sigAreaW, y: boxY + 24 },
       thickness: 0.65,
       color: cBorder,
     });
-    page.drawText('Confirmar Nombre y DNI', {
+    page.drawText('Firma Física del Operador / Responsable', {
       x: margin + 10,
-      y: boxY + 11,
+      y: boxY + 12,
       size: 6.8,
       font: fontRegular,
       color: cTextSec,
     });
 
-    // Recuadro 2: Firma Física
-    const col2X = margin + col1W + boxGap;
-    drawRoundedRect(col2X, boxY, col2W, boxH, 5, {
+    // Recuadro de Huella Digital junto a la firma
+    drawRoundedRect(fpX, fpY, fpW, fpH, 4, {
+      color: cBgAlt,
+      borderColor: cBorder,
+      borderWidth: 0.7,
+    });
+    page.drawText('Huella Digital', {
+      x: fpX + 12,
+      y: fpY + 6,
+      size: 6.6,
+      font: fontRegular,
+      color: cTextSec,
+    });
+
+    // Bloque Derecho: Firma exclusiva de la Encargada
+    const colRightX = margin + colLeftW + boxGap;
+    drawRoundedRect(colRightX, boxY, colRightW, boxH, 5, {
       color: cWhite,
       borderColor: cBorder,
       borderWidth: 0.7,
     });
-    drawRoundedRect(col2X, boxY + boxH - 18, col2W, 18, 4, {
-      color: cBgHeader,
-      borderColor: cBorder,
+    drawRoundedRect(colRightX, boxY + boxH - 18, colRightW, 18, 4, {
+      color: cRojoSoft,
+      borderColor: cRojoBorde,
       borderWidth: 0.7,
     });
-    page.drawText('FIRMA FÍSICA', {
-      x: col2X + 8,
+    page.drawText('ENCARGADA (CONFORMIDAD)', {
+      x: colRightX + 8,
       y: boxY + boxH - 12,
-      size: 6.9,
+      size: 6.8,
       font: fontBold,
-      color: cSlateHeader,
+      color: cRojo,
     });
     page.drawLine({
-      start: { x: col2X + 12, y: boxY + 24 },
-      end: { x: col2X + col2W - 12, y: boxY + 24 },
+      start: { x: colRightX + 12, y: boxY + 52 },
+      end: { x: colRightX + colRightW - 12, y: boxY + 52 },
       thickness: 0.65,
       color: cBorder,
     });
-    page.drawText('Firma del Operador / Responsable', {
-      x: col2X + 30,
-      y: boxY + 11,
-      size: 6.8,
+    page.drawText('Nombre: ________________________________', {
+      x: colRightX + 10,
+      y: boxY + 37,
+      size: 6.9,
       font: fontRegular,
       color: cTextSec,
     });
-
-    // Recuadro 3: Huella Digital
-    const col3X = col2X + col2W + boxGap;
-    drawRoundedRect(col3X, boxY, col3W, boxH, 5, {
-      color: cWhite,
-      borderColor: cBorder,
-      borderWidth: 0.7,
-    });
-    drawRoundedRect(col3X, boxY + boxH - 18, col3W, 18, 4, {
-      color: cBgHeader,
-      borderColor: cBorder,
-      borderWidth: 0.7,
-    });
-    page.drawText('HUELLA DIGITAL', {
-      x: col3X + 26,
-      y: boxY + boxH - 12,
+    page.drawText('Cargo:   ________________________________', {
+      x: colRightX + 10,
+      y: boxY + 24,
       size: 6.9,
-      font: fontBold,
-      color: cSlateHeader,
+      font: fontRegular,
+      color: cTextSec,
+    });
+    page.drawText('Fecha:   ____/____/________', {
+      x: colRightX + 10,
+      y: boxY + 11,
+      size: 6.9,
+      font: fontRegular,
+      color: cTextSec,
     });
 
     const bytes = await pdfDoc.save();

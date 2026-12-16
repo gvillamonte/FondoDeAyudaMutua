@@ -2375,6 +2375,37 @@ export class DistintivoService {
     return { disponible: true, numeroPadron, mensaje: null };
   }
 
+  private normalizarTextoComparacion(texto: string | null | undefined): string {
+    return String(texto || '')
+      .trim()
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ');
+  }
+
+  private validarTerceroDistintoAlColegiado(
+    terceroDni: string | null | undefined,
+    terceroNombre: string | null | undefined,
+    colegiadoDni: string | null | undefined,
+    colegiadoNombre: string | null | undefined,
+  ) {
+    const tDni = String(terceroDni || '').replace(/\D+/g, '').trim();
+    const cDni = String(colegiadoDni || '').replace(/\D+/g, '').trim();
+    if (tDni && cDni && tDni === cDni) {
+      throw new BadRequestException(
+        'Debe ingresar el DNI de la persona que recoge, no el del colegiado titular.',
+      );
+    }
+    const tNom = this.normalizarTextoComparacion(terceroNombre);
+    const cNom = this.normalizarTextoComparacion(colegiadoNombre);
+    if (tNom && cNom && tNom === cNom) {
+      throw new BadRequestException(
+        'Debe ingresar el nombre de la persona que recoge, no el del colegiado titular.',
+      );
+    }
+  }
+
   async registrarEntrega(
     dto: RegistrarEntregaDistintivoDto,
     userId: string,
@@ -2779,6 +2810,12 @@ export class DistintivoService {
       if (!terceroNombreEfectivo || terceroNombreEfectivo.length < 4) {
         throw new BadRequestException('Ingrese el nombre completo de la persona que recoge.');
       }
+      this.validarTerceroDistintoAlColegiado(
+        terceroDniEfectivo,
+        terceroNombreEfectivo,
+        val.dni,
+        val.nombre_completo,
+      );
 
       const rawCarta = dto.cartaPoderBase64?.trim() || autorizacionTercero?.carta_poder_base64 || '';
       const rawDniCol = dto.dniColegiadoBase64?.trim() || autorizacionTercero?.dni_colegiado_base64 || '';
@@ -3098,7 +3135,9 @@ export class DistintivoService {
         cantidad: i.cantidad,
         codigoReferencia: i.codigoReferencia || null,
       }));
-      setImmediate(() => {
+      // Diferir ligeramente el envío SMTP para que la respuesta HTTP retorne de inmediato
+      // y nunca interfiera con el registro del siguiente colegiado.
+      const timer = setTimeout(() => {
         void this.emailService
           .enviarConfirmacionEntrega({
             codigoEntrega: entregaCreada.codigo,
@@ -3140,7 +3179,8 @@ export class DistintivoService {
               // Ignorar fallo secundario en tarea de fondo para no afectar el proceso
             }
           });
-      });
+      }, 800);
+      timer.unref?.();
     }
 
     // =========================================================================
@@ -4193,6 +4233,12 @@ export class DistintivoService {
         'No se puede autorizar entrega a tercero porque el colegiado no cumple las validaciones de elegibilidad.',
       );
     }
+    this.validarTerceroDistintoAlColegiado(
+      dto.terceroDni,
+      dto.terceroNombreCompleto,
+      val.dni,
+      val.nombre_completo,
+    );
 
     const canal = dto.canalEnvio || 'AMBOS';
     const emailDestino = String(val.email_registrado || '').trim();
@@ -5205,6 +5251,12 @@ export class DistintivoService {
         validacion.motivoBloqueo || 'El colegiado no está habilitado para entrega de distintivo.',
       );
     }
+    this.validarTerceroDistintoAlColegiado(
+      dto.terceroDni,
+      dto.terceroNombreCompleto,
+      validacion.colegiado.dni,
+      validacion.colegiado.nombreCompleto,
+    );
 
     const docCarta = this.validarArchivoAdjuntoBase64(dto.cartaPoderBase64, 'Carta Poder');
     const docDniCol = this.validarArchivoAdjuntoBase64(

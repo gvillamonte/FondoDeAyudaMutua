@@ -25,6 +25,24 @@ interface ResultadoPreregistro {
   aceptaAutorizacionTercero: boolean;
 }
 
+const PARENTESCOS_TERCERO = [
+  'Cónyuge / Conviviente',
+  'Hijo(a)',
+  'Padre / Madre',
+  'Hermano(a)',
+  'Familiar',
+  'Apoderado(a)',
+  'Compañero(a) de trabajo',
+];
+
+const normalizarTextoComparacion = (texto: string | null | undefined) =>
+  String(texto || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+
 export function CartaPoderPublica() {
   const searchParams = useSearchParams();
   const tokenParam = searchParams.get('token') || '';
@@ -42,6 +60,12 @@ export function CartaPoderPublica() {
   const [terceroDni, setTerceroDni] = useState('');
   const [terceroNombre, setTerceroNombre] = useState('');
   const [terceroParentesco, setTerceroParentesco] = useState('');
+  const [modoOtroParentesco, setModoOtroParentesco] = useState(false);
+  const [buscandoDniTercero, setBuscandoDniTercero] = useState(false);
+  const [infoDniTercero, setInfoDniTercero] = useState<{
+    mensaje: string;
+    tipo: 'ok' | 'warn';
+  } | null>(null);
   const [terceroCelular, setTerceroCelular] = useState('');
   const [aceptaGarantia, setAceptaGarantia] = useState(false);
 
@@ -84,6 +108,46 @@ export function CartaPoderPublica() {
       mounted = false;
     };
   }, [tokenParam]);
+
+  const handleBuscarDniTercero = async (dniOverride?: string) => {
+    const dniLimpio = (dniOverride ?? terceroDni).replace(/\D/g, '').trim();
+    if (!/^\d{8}$/.test(dniLimpio)) {
+      setInfoDniTercero({ mensaje: 'Ingrese un DNI de 8 dígitos para buscar.', tipo: 'warn' });
+      return;
+    }
+    const cDni = String(colegiadoInfo?.dni || dni || '').replace(/\D+/g, '').trim();
+    if (cDni && dniLimpio === cDni) {
+      setInfoDniTercero(null);
+      return;
+    }
+    setBuscandoDniTercero(true);
+    setInfoDniTercero(null);
+    try {
+      const res = await axios.get(
+        `${API_BASE}/distintivo/publico/tercero/buscar-dni/${dniLimpio}`,
+      );
+      const d = res.data?.data;
+      if (d?.encontrado && d?.nombreCompleto) {
+        setTerceroNombre(d.nombreCompleto);
+        setInfoDniTercero({
+          mensaje: '✓ Nombre encontrado automáticamente.',
+          tipo: 'ok',
+        });
+      } else {
+        setInfoDniTercero({
+          mensaje: 'No encontrado automáticamente. Ingrese el nombre completo manualmente.',
+          tipo: 'warn',
+        });
+      }
+    } catch {
+      setInfoDniTercero({
+        mensaje: 'No se pudo consultar el DNI. Puede ingresar el nombre manualmente.',
+        tipo: 'warn',
+      });
+    } finally {
+      setBuscandoDniTercero(false);
+    }
+  };
 
   const leerArchivo = (
     file: File | null,
@@ -187,6 +251,18 @@ export function CartaPoderPublica() {
     }
     if (terceroNombre.trim().length < 4) {
       setError('Ingrese los nombres y apellidos completos de quien recogerá.');
+      return;
+    }
+    const cDni = String(colegiadoInfo?.dni || dni || '').replace(/\D+/g, '').trim();
+    const tDni = terceroDni.replace(/\D+/g, '').trim();
+    if (cDni && tDni && cDni === tDni) {
+      setError('Debe ingresar el DNI de la persona que recoge, no el del colegiado titular.');
+      return;
+    }
+    const cNom = normalizarTextoComparacion(colegiadoInfo?.nombreCompleto);
+    const tNom = normalizarTextoComparacion(terceroNombre);
+    if (cNom && tNom && cNom === tNom) {
+      setError('Debe ingresar el nombre de la persona que recoge, no el del colegiado titular.');
       return;
     }
     if (!aceptaGarantia) {
@@ -412,19 +488,61 @@ export function CartaPoderPublica() {
                   <h3 className="text-xs font-bold uppercase tracking-wide text-[#8f0404]">
                     1. Datos de la persona autorizada (Quien recoge)
                   </h3>
+                  {(() => {
+                    const cDni = String(colegiadoInfo?.dni || dni || '').replace(/\D+/g, '').trim();
+                    const tDni = terceroDni.replace(/\D+/g, '').trim();
+                    const mismoDni = Boolean(cDni && tDni && cDni === tDni);
+                    const cNom = normalizarTextoComparacion(colegiadoInfo?.nombreCompleto);
+                    const tNom = normalizarTextoComparacion(terceroNombre);
+                    const mismoNom = Boolean(cNom && tNom && cNom === tNom);
+                    if (!mismoDni && !mismoNom) return null;
+                    return (
+                      <div className="p-2.5 rounded border border-red-300 bg-red-50 text-xs text-red-700 font-medium">
+                        {mismoDni
+                          ? 'Debe ingresar el DNI de la persona que recoge, no el del colegiado titular.'
+                          : 'Debe ingresar el nombre de la persona que recoge, no el del colegiado titular.'}
+                      </div>
+                    );
+                  })()}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-semibold text-[#1E293B] mb-1">
                         DNI de quien recoge *
                       </label>
-                      <input
-                        type="text"
-                        value={terceroDni}
-                        onChange={(e) => setTerceroDni(e.target.value.replace(/\D/g, '').slice(0, 15))}
-                        placeholder="8 dígitos"
-                        className="w-full px-3 py-2 border border-[#CBD5E1] rounded text-sm font-mono"
-                        required
-                      />
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={terceroDni}
+                          onChange={(e) => {
+                            const val = e.target.value.replace(/\D/g, '').slice(0, 15);
+                            setTerceroDni(val);
+                            setInfoDniTercero(null);
+                            if (val.length === 8) {
+                              void handleBuscarDniTercero(val);
+                            }
+                          }}
+                          placeholder="8 dígitos"
+                          className="w-full px-3 py-2 border border-[#CBD5E1] rounded text-sm font-mono flex-1 min-w-0"
+                          required
+                        />
+                        <button
+                          type="button"
+                          disabled={buscandoDniTercero || terceroDni.replace(/\D/g, '').length !== 8}
+                          onClick={() => handleBuscarDniTercero()}
+                          className="px-3 py-2 rounded border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-[#F1F5F9] text-xs font-semibold text-[#1E293B] shrink-0 disabled:opacity-50"
+                        >
+                          {buscandoDniTercero ? '...' : 'Buscar'}
+                        </button>
+                      </div>
+                      {infoDniTercero && (
+                        <p
+                          className={`text-[11px] mt-1 font-medium ${
+                            infoDniTercero.tipo === 'ok' ? 'text-[#16A34A]' : 'text-[#D97706]'
+                          }`}
+                        >
+                          {infoDniTercero.mensaje}
+                        </p>
+                      )}
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-[#1E293B] mb-1">
@@ -443,13 +561,46 @@ export function CartaPoderPublica() {
                       <label className="block text-xs font-semibold text-[#1E293B] mb-1">
                         Parentesco / Vínculo
                       </label>
-                      <input
-                        type="text"
-                        value={terceroParentesco}
-                        onChange={(e) => setTerceroParentesco(e.target.value)}
-                        placeholder="Ej: Esposa, Hijo, Compañero..."
-                        className="w-full px-3 py-2 border border-[#CBD5E1] rounded text-sm"
-                      />
+                      <select
+                        value={
+                          PARENTESCOS_TERCERO.includes(terceroParentesco)
+                            ? terceroParentesco
+                            : modoOtroParentesco || terceroParentesco
+                            ? '__OTRO__'
+                            : ''
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '__OTRO__') {
+                            setModoOtroParentesco(true);
+                            if (PARENTESCOS_TERCERO.includes(terceroParentesco)) {
+                              setTerceroParentesco('');
+                            }
+                          } else {
+                            setModoOtroParentesco(false);
+                            setTerceroParentesco(val);
+                          }
+                        }}
+                        className="w-full px-3 py-2 border border-[#CBD5E1] rounded text-sm bg-white"
+                      >
+                        <option value="">Seleccionar parentesco...</option>
+                        {PARENTESCOS_TERCERO.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                        <option value="__OTRO__">Otro (escribir)...</option>
+                      </select>
+                      {(modoOtroParentesco ||
+                        (terceroParentesco !== '' && !PARENTESCOS_TERCERO.includes(terceroParentesco))) && (
+                        <input
+                          type="text"
+                          value={terceroParentesco}
+                          onChange={(e) => setTerceroParentesco(e.target.value)}
+                          placeholder="Escribir parentesco o vínculo"
+                          className="w-full px-3 py-2 border border-[#CBD5E1] rounded text-sm mt-1.5"
+                        />
+                      )}
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-[#1E293B] mb-1">
@@ -548,7 +699,15 @@ export function CartaPoderPublica() {
                 <div className="flex justify-end">
                   <button
                     type="submit"
-                    disabled={guardando}
+                    disabled={
+                      guardando ||
+                      (String(colegiadoInfo?.dni || dni || '').replace(/\D+/g, '').trim() !== '' &&
+                        terceroDni.replace(/\D+/g, '').trim() ===
+                          String(colegiadoInfo?.dni || dni || '').replace(/\D+/g, '').trim()) ||
+                      (normalizarTextoComparacion(colegiadoInfo?.nombreCompleto) !== '' &&
+                        normalizarTextoComparacion(terceroNombre) ===
+                          normalizarTextoComparacion(colegiadoInfo?.nombreCompleto))
+                    }
                     className="px-6 py-2.5 rounded bg-[#8f0404] hover:bg-[#730303] text-white text-sm font-semibold disabled:opacity-50"
                   >
                     {guardando

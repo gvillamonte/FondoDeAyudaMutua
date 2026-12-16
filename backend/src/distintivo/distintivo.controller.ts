@@ -170,6 +170,21 @@ export class DistintivoController {
     return this.ok(data);
   }
 
+  @Get('publico/tercero/buscar-dni/:dni')
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Plataforma pública: buscar nombre de tercero por DNI (BD local + API gratuita RENIEC)' })
+  async buscarDniTerceroPublico(@Param('dni') dni: string) {
+    const data = await this.distintivoService.buscarPersonaPorDniParaTercero(dni);
+    return this.ok({
+      encontrado: data.encontrado,
+      fuente: data.fuente,
+      dni: data.dni,
+      nombreCompleto: data.nombreCompleto,
+      requiereTokenExterno: data.requiereTokenExterno,
+    });
+  }
+
   @Post('publico/tercero/buscar-colegiado')
   @UseGuards(ThrottlerGuard)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })

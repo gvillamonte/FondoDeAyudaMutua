@@ -65,6 +65,9 @@ export class DistintivoEmailService {
         secure,
         auth: { user, pass },
         tls: { rejectUnauthorized },
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 12000,
       });
       this.logger.log(`SMTP Distintivo configurado en ${host}:${port} (${user})`);
       const redirectTo = getLocalTestEmailRedirect(this.configService);

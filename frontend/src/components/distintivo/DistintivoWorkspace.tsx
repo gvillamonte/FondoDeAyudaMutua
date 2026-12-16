@@ -47,6 +47,14 @@ const PARENTESCOS_TERCERO = [
   'Compañero(a) de trabajo',
 ];
 
+const normalizarTextoComparacion = (texto: string | null | undefined) =>
+  String(texto || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+
 interface DistintivoWorkspaceProps {
   vistaInicial?: 'entrega' | 'reporte';
   ocultarTabs?: boolean;
@@ -982,6 +990,18 @@ export default function DistintivoWorkspace({
       setErrorFlujo('Ingrese el nombre completo de quien recoge.');
       return;
     }
+    const cDni = String(validacion.colegiado.dni || '').replace(/\D+/g, '').trim();
+    const tDni = terceroDni.replace(/\D+/g, '').trim();
+    if (cDni && tDni && cDni === tDni) {
+      setErrorFlujo('Debe ingresar el DNI de la persona que recoge, no el del colegiado titular.');
+      return;
+    }
+    const cNom = normalizarTextoComparacion(validacion.colegiado.nombreCompleto);
+    const tNom = normalizarTextoComparacion(terceroNombre);
+    if (cNom && tNom && cNom === tNom) {
+      setErrorFlujo('Debe ingresar el nombre de la persona que recoge, no el del colegiado titular.');
+      return;
+    }
     setEnviandoOtpTercero(true);
     setErrorFlujo(null);
     setExitoFlujo(null);
@@ -1215,6 +1235,18 @@ export default function DistintivoWorkspace({
       }
       if (terceroNombre.trim().length < 4) {
         setErrorFlujo('Ingrese el nombre completo de la persona que recoge.');
+        return;
+      }
+      const cDni = String(validacion.colegiado.dni || '').replace(/\D+/g, '').trim();
+      const tDni = terceroDni.replace(/\D+/g, '').trim();
+      if (cDni && tDni && cDni === tDni) {
+        setErrorFlujo('Debe ingresar el DNI de la persona que recoge, no el del colegiado titular.');
+        return;
+      }
+      const cNom = normalizarTextoComparacion(validacion.colegiado.nombreCompleto);
+      const tNom = normalizarTextoComparacion(terceroNombre);
+      if (cNom && tNom && cNom === tNom) {
+        setErrorFlujo('Debe ingresar el nombre de la persona que recoge, no el del colegiado titular.');
         return;
       }
       if (!tieneCartaPoderOk || !tieneDniColegiadoOk || !tieneDniTerceroOk) {
@@ -2804,6 +2836,22 @@ export default function DistintivoWorkspace({
                     {tipoEntrega === 'TERCERO' && (
                       <div className="space-y-4 pt-1">
                         {/* Datos de quien recoge */}
+                        {(() => {
+                          const cDni = String(validacion.colegiado.dni || '').replace(/\D+/g, '').trim();
+                          const tDni = terceroDni.replace(/\D+/g, '').trim();
+                          const mismoDni = Boolean(cDni && tDni && cDni === tDni);
+                          const cNom = normalizarTextoComparacion(validacion.colegiado.nombreCompleto);
+                          const tNom = normalizarTextoComparacion(terceroNombre);
+                          const mismoNom = Boolean(cNom && tNom && cNom === tNom);
+                          if (!mismoDni && !mismoNom) return null;
+                          return (
+                            <div className="p-2.5 rounded border border-red-300 bg-red-50 text-xs text-error font-medium">
+                              {mismoDni
+                                ? 'Debe ingresar el DNI de la persona que recoge, no el del colegiado titular.'
+                                : 'Debe ingresar el nombre de la persona que recoge, no el del colegiado titular.'}
+                            </div>
+                          );
+                        })()}
                         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                           <div>
                             <label className="label-field text-xs">DNI de quien recoge *</label>
@@ -4380,6 +4428,12 @@ export default function DistintivoWorkspace({
                         (tipoEntrega === 'TERCERO' &&
                           (!/^\d{8,12}$/.test(terceroDni.trim()) ||
                             terceroNombre.trim().length < 4 ||
+                            (String(validacion?.colegiado?.dni || '').replace(/\D+/g, '').trim() !== '' &&
+                              terceroDni.replace(/\D+/g, '').trim() ===
+                                String(validacion?.colegiado?.dni || '').replace(/\D+/g, '').trim()) ||
+                            (normalizarTextoComparacion(validacion?.colegiado?.nombreCompleto) !== '' &&
+                              normalizarTextoComparacion(terceroNombre) ===
+                                normalizarTextoComparacion(validacion?.colegiado?.nombreCompleto)) ||
                             (!cartaPoderDoc && !docsRemotosTercero?.cartaPoder) ||
                             (!dniColegiadoDoc && !docsRemotosTercero?.dniColegiado) ||
                             (!dniTerceroDoc && !docsRemotosTercero?.dniTercero))) ||

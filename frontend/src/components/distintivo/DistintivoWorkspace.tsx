@@ -2263,7 +2263,7 @@ export default function DistintivoWorkspace({
                         {/* Desglose específico para multas pendientes */}
                         {al.codigo === 'MULTA_PENDIENTE' && (
                           <div className="space-y-2">
-                            <div className="p-3 rounded bg-white border border-red-200 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                            <div className="p-3 rounded bg-white border border-red-200 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                               <div>
                                 <span className="text-text-sec block">Multas Pendientes</span>
                                 <strong className="font-mono text-error">
@@ -2276,13 +2276,37 @@ export default function DistintivoWorkspace({
                                   S/ {Number((al.datos as any)?.totalMultas ?? validacion.montoAdeudado ?? 0).toFixed(2)}
                                 </strong>
                               </div>
-                              <div>
-                                <span className="text-text-sec block">Detalle</span>
-                                <strong className="text-text-main">
-                                  {String((al.datos as any)?.detalle || 'Multa pendiente en Caja')}
-                                </strong>
-                              </div>
                             </div>
+                            {Array.isArray((al.datos as any)?.multas) && (al.datos as any).multas.length > 0 ? (
+                              <div className="overflow-x-auto rounded border border-red-200 bg-white">
+                                <table className="w-full text-xs border-collapse">
+                                  <thead>
+                                    <tr className="bg-red-50 text-text-main border-b border-red-200">
+                                      <th className="px-2.5 py-1.5 text-center w-10">N°</th>
+                                      <th className="px-2.5 py-1.5 text-left">Detalle / Concepto de la Multa</th>
+                                      <th className="px-2.5 py-1.5 text-center w-28">Fecha</th>
+                                      <th className="px-2.5 py-1.5 text-right w-28">Monto</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {((al.datos as any).multas as Array<{ id?: number | null; descripcion: string; monto: number; fechaRegistro?: string | null }>).map((m, mIdx) => (
+                                      <tr key={`${m.id ?? mIdx}-${mIdx}`} className="border-b border-red-100 last:border-b-0">
+                                        <td className="px-2.5 py-1.5 text-center text-text-sec font-mono">{mIdx + 1}</td>
+                                        <td className="px-2.5 py-1.5 font-medium text-text-main">{m.descripcion}</td>
+                                        <td className="px-2.5 py-1.5 text-center font-mono text-text-sec">{m.fechaRegistro || '—'}</td>
+                                        <td className="px-2.5 py-1.5 text-right font-mono font-semibold text-error">
+                                          S/ {Number(m.monto || 0).toFixed(2)}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : (
+                              <div className="p-2.5 rounded bg-white border border-red-200 text-xs text-text-main">
+                                <strong>Detalle:</strong> {String((al.datos as any)?.detalle || 'Multa pendiente en Caja')}
+                              </div>
+                            )}
                             <div className="flex flex-wrap items-center gap-2 pt-1">
                               <button
                                 type="button"

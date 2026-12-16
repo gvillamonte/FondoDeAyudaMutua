@@ -768,10 +768,19 @@ export class DistintivoService {
         Promise.resolve(
           this.legacyService.runReadOnlyQuery<any>(
             `SELECT
-              cp.nIdCalendario,
+              cp.nIdCalendario AS id,
               LTRIM(RTRIM(ISNULL(cp.cDescripcion, ''))) AS descripcion,
               cp.nMonto AS monto,
-              cp.dFechaCreacion AS fechaRegistro
+              cp.dFechaCreacion AS fechaRegistro,
+              (
+                SELECT STUFF((
+                  SELECT DISTINCT ', ' + LTRIM(RTRIM(tc.cDescripcion))
+                  FROM TCalendarioPagosDetalle cpd
+                  INNER JOIN TConcepto tc ON tc.nIdConcepto = cpd.nIdConcepto
+                  WHERE cpd.nIdCalendario = cp.nIdCalendario
+                  FOR XML PATH(''), TYPE
+                ).value('.', 'NVARCHAR(MAX)'), 1, 2, '')
+              ) AS conceptos
             FROM TCalendarioPagos cp
             WHERE cp.nIdColegiado = @colId
               AND LTRIM(RTRIM(ISNULL(cp.cConsValorEstado, ''))) = '0'
@@ -1171,9 +1180,23 @@ export class DistintivoService {
       );
       montoAdeudado = Number((montoAdeudado + totalMultas).toFixed(2));
       derivarACaja = true;
-      const detalleMultas = multasPendientes
+      const multasDetalleLista = multasPendientes.map((m) => {
+        const descBase = String(m.descripcion || '').trim();
+        const conceptos = String(m.conceptos || '').trim();
+        const descripcionFinal =
+          descBase && conceptos && descBase.toUpperCase() !== conceptos.toUpperCase()
+            ? `${descBase} (${conceptos})`
+            : descBase || conceptos || 'Multa';
+        return {
+          id: m.id ?? m.nIdCalendario ?? null,
+          descripcion: descripcionFinal,
+          monto: Number(this.toNum(m.monto, 0).toFixed(2)),
+          fechaRegistro: this.formatDateIso(m.fechaRegistro),
+        };
+      });
+      const detalleMultas = multasDetalleLista
         .slice(0, 5)
-        .map((m) => `${m.descripcion || 'Multa'} (S/ ${this.toNum(m.monto, 0).toFixed(2)})`)
+        .map((m) => `${m.descripcion} (S/ ${m.monto.toFixed(2)})`)
         .join(', ');
       const habilidadAlDia =
         !esTemporal && fechaUltPagoIso !== null && fechaUltPagoIso >= campana.fechaCorteOrdinario;
@@ -1186,6 +1209,7 @@ export class DistintivoService {
           cantidadMultas: multasPendientes.length,
           totalMultas,
           detalle: detalleMultas,
+          multas: multasDetalleLista,
         },
       );
     }

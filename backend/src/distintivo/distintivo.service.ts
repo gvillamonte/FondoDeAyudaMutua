@@ -2713,35 +2713,50 @@ export class DistintivoService {
     let docDniColegiado: { cleanDataUri: string; mimeType: string; nombre: string | null } | null = null;
     let docDniTercero: { cleanDataUri: string; mimeType: string; nombre: string | null } | null = null;
 
+    let terceroDniEfectivo: string | null = null;
+    let terceroNombreEfectivo: string | null = null;
+    let terceroCelularEfectivo: string | null = null;
+    let terceroParentescoEfectivo: string | null = null;
+
     if (tipoEntrega === 'TERCERO') {
-      if (!dto.autorizacionTerceroId) {
-        throw new BadRequestException('Debe validar primero el código de autorización del colegiado.');
-      }
-      const autRows = await this.prisma.$queryRaw<any[]>(
-        Prisma.sql`SELECT TOP 1 *
-          FROM dbo.distintivo_autorizaciones_tercero
-          WHERE id = ${dto.autorizacionTerceroId}
-            AND campana_id = ${val.campana_id}
-            AND colegiado_id = ${String(val.colegiado_id)}`,
-      );
-      autorizacionTercero = autRows?.[0];
-      if (!autorizacionTercero) {
-        throw new NotFoundException('La autorización de entrega a tercero no existe para este colegiado en la campaña activa.');
-      }
-      if (autorizacionTercero.estado !== 'VERIFICADO') {
-        throw new ConflictException(
-          autorizacionTercero.estado === 'USADO'
-            ? 'Este código de autorización ya fue utilizado en otra entrega.'
-            : 'El código de autorización aún no ha sido verificado.',
+      if (dto.autorizacionTerceroId) {
+        const autRows = await this.prisma.$queryRaw<any[]>(
+          Prisma.sql`SELECT TOP 1 *
+            FROM dbo.distintivo_autorizaciones_tercero
+            WHERE id = ${dto.autorizacionTerceroId}
+              AND campana_id = ${val.campana_id}
+              AND colegiado_id = ${String(val.colegiado_id)}`,
         );
-      }
-      if (new Date(autorizacionTercero.expires_at).getTime() < Date.now()) {
-        throw new BadRequestException('La autorización de entrega a tercero ha expirado. Solicite un nuevo código.');
+        autorizacionTercero = autRows?.[0];
+        if (!autorizacionTercero) {
+          throw new NotFoundException('La autorización de entrega a tercero no existe para este colegiado en la campaña activa.');
+        }
+        if (autorizacionTercero.estado === 'USADO') {
+          throw new ConflictException('Este código de autorización ya fue utilizado en otra entrega.');
+        }
+        if (new Date(autorizacionTercero.expires_at).getTime() < Date.now()) {
+          throw new BadRequestException('La autorización de entrega a tercero ha expirado. Solicite un nuevo código.');
+        }
       }
 
-      const rawCarta = dto.cartaPoderBase64?.trim() || autorizacionTercero.carta_poder_base64 || '';
-      const rawDniCol = dto.dniColegiadoBase64?.trim() || autorizacionTercero.dni_colegiado_base64 || '';
-      const rawDniTer = dto.dniTerceroBase64?.trim() || autorizacionTercero.dni_tercero_base64 || '';
+      terceroDniEfectivo = dto.terceroDni?.trim() || autorizacionTercero?.tercero_dni || null;
+      terceroNombreEfectivo =
+        (dto.terceroNombre?.trim() ? dto.terceroNombre.trim().toUpperCase() : null) ||
+        autorizacionTercero?.tercero_nombre_completo ||
+        null;
+      terceroCelularEfectivo = dto.terceroCelular?.trim() || autorizacionTercero?.tercero_celular || null;
+      terceroParentescoEfectivo = dto.terceroParentesco?.trim() || autorizacionTercero?.tercero_parentesco || null;
+
+      if (!terceroDniEfectivo || !/^\d{8,12}$/.test(terceroDniEfectivo)) {
+        throw new BadRequestException('Ingrese el DNI válido (8 a 12 dígitos) de la persona que recoge.');
+      }
+      if (!terceroNombreEfectivo || terceroNombreEfectivo.length < 4) {
+        throw new BadRequestException('Ingrese el nombre completo de la persona que recoge.');
+      }
+
+      const rawCarta = dto.cartaPoderBase64?.trim() || autorizacionTercero?.carta_poder_base64 || '';
+      const rawDniCol = dto.dniColegiadoBase64?.trim() || autorizacionTercero?.dni_colegiado_base64 || '';
+      const rawDniTer = dto.dniTerceroBase64?.trim() || autorizacionTercero?.dni_tercero_base64 || '';
 
       const vCarta = this.validarArchivoAdjuntoBase64(rawCarta, 'Carta Poder');
       const vDniCol = this.validarArchivoAdjuntoBase64(rawDniCol, 'copia del DNI del colegiado');
@@ -2750,17 +2765,17 @@ export class DistintivoService {
       docCartaPoder = {
         cleanDataUri: vCarta.cleanDataUri,
         mimeType: vCarta.mimeType,
-        nombre: dto.cartaPoderNombre?.trim() || autorizacionTercero.carta_poder_nombre || null,
+        nombre: dto.cartaPoderNombre?.trim() || autorizacionTercero?.carta_poder_nombre || null,
       };
       docDniColegiado = {
         cleanDataUri: vDniCol.cleanDataUri,
         mimeType: vDniCol.mimeType,
-        nombre: dto.dniColegiadoNombre?.trim() || autorizacionTercero.dni_colegiado_nombre || null,
+        nombre: dto.dniColegiadoNombre?.trim() || autorizacionTercero?.dni_colegiado_nombre || null,
       };
       docDniTercero = {
         cleanDataUri: vDniTer.cleanDataUri,
         mimeType: vDniTer.mimeType,
-        nombre: dto.dniTerceroNombre?.trim() || autorizacionTercero.dni_tercero_nombre || null,
+        nombre: dto.dniTerceroNombre?.trim() || autorizacionTercero?.dni_tercero_nombre || null,
       };
     }
 
@@ -2892,10 +2907,10 @@ export class DistintivoService {
               ${tipoEntrega},
               ${autorizacionTercero?.id ?? null},
               ${autorizacionTercero?.codigo_verificacion ?? null},
-              ${autorizacionTercero?.tercero_dni ?? null},
-              ${autorizacionTercero?.tercero_nombre_completo ?? null},
-              ${autorizacionTercero?.tercero_celular ?? null},
-              ${autorizacionTercero?.tercero_parentesco ?? null},
+              ${terceroDniEfectivo},
+              ${terceroNombreEfectivo},
+              ${terceroCelularEfectivo},
+              ${terceroParentescoEfectivo},
               ${docCartaPoder?.cleanDataUri ?? null},
               ${docCartaPoder?.mimeType ?? null},
               ${docCartaPoder?.nombre ?? null},

@@ -1147,12 +1147,16 @@ export default function DistintivoWorkspace({
       return;
     }
     if (tipoEntrega === 'TERCERO') {
-      if (!otpVerificado || !autorizacionTercero?.autorizacionId) {
-        setErrorFlujo('Debe enviar y verificar el código de autorización del colegiado para entregar a un tercero.');
+      if (!/^\d{8,12}$/.test(terceroDni.trim())) {
+        setErrorFlujo('Ingrese el DNI válido (8 a 12 dígitos) de la persona que recoge.');
+        return;
+      }
+      if (terceroNombre.trim().length < 4) {
+        setErrorFlujo('Ingrese el nombre completo de la persona que recoge.');
         return;
       }
       if (!tieneCartaPoderOk || !tieneDniColegiadoOk || !tieneDniTerceroOk) {
-        setErrorFlujo('Debe adjuntar (o esperar a que el colegiado suba por el enlace) los 3 documentos obligatorios: Carta Poder, copia de DNI del colegiado y copia de DNI de quien recoge.');
+        setErrorFlujo('Debe adjuntar desde el sistema (o mediante el enlace) los 3 documentos obligatorios: Carta Poder, copia de DNI del colegiado y copia de DNI de quien recoge.');
         return;
       }
     }
@@ -1187,9 +1191,15 @@ export default function DistintivoWorkspace({
       ...(esVitalicioEntrega && padronLimpio ? { numeroPadron: padronLimpio } : {}),
       validacionId: validacion.validacionId,
       tipoEntrega,
-      ...(tipoEntrega === 'TERCERO' && autorizacionTercero
+      ...(tipoEntrega === 'TERCERO'
         ? {
-            autorizacionTerceroId: autorizacionTercero.autorizacionId,
+            ...(autorizacionTercero?.autorizacionId
+              ? { autorizacionTerceroId: autorizacionTercero.autorizacionId }
+              : {}),
+            terceroDni: terceroDni.trim(),
+            terceroNombre: terceroNombre.trim(),
+            ...(terceroParentesco.trim() ? { terceroParentesco: terceroParentesco.trim() } : {}),
+            ...(terceroCelular.trim() ? { terceroCelular: terceroCelular.trim() } : {}),
             ...(cartaPoderDoc
               ? { cartaPoderBase64: cartaPoderDoc.dataUri, cartaPoderNombre: cartaPoderDoc.nombre }
               : {}),
@@ -4121,7 +4131,8 @@ export default function DistintivoWorkspace({
                             Carta Poder + 3 Docs:{' '}
                             <strong
                               className={
-                                otpVerificado &&
+                                /^\d{8,12}$/.test(terceroDni.trim()) &&
+                                terceroNombre.trim().length >= 4 &&
                                 (cartaPoderDoc || docsRemotosTercero?.cartaPoder) &&
                                 (dniColegiadoDoc || docsRemotosTercero?.dniColegiado) &&
                                 (dniTerceroDoc || docsRemotosTercero?.dniTercero)
@@ -4129,7 +4140,8 @@ export default function DistintivoWorkspace({
                                   : 'text-error'
                               }
                             >
-                              {otpVerificado &&
+                              {/^\d{8,12}$/.test(terceroDni.trim()) &&
+                              terceroNombre.trim().length >= 4 &&
                               (cartaPoderDoc || docsRemotosTercero?.cartaPoder) &&
                               (dniColegiadoDoc || docsRemotosTercero?.dniColegiado) &&
                               (dniTerceroDoc || docsRemotosTercero?.dniTercero)
@@ -4195,7 +4207,8 @@ export default function DistintivoWorkspace({
                           !String(validacion?.colegiado?.tipoAsociado || '').toUpperCase().includes('VITALIC') &&
                           !huella) ||
                         (tipoEntrega === 'TERCERO' &&
-                          (!otpVerificado ||
+                          (!/^\d{8,12}$/.test(terceroDni.trim()) ||
+                            terceroNombre.trim().length < 4 ||
                             (!cartaPoderDoc && !docsRemotosTercero?.cartaPoder) ||
                             (!dniColegiadoDoc && !docsRemotosTercero?.dniColegiado) ||
                             (!dniTerceroDoc && !docsRemotosTercero?.dniTercero))) ||

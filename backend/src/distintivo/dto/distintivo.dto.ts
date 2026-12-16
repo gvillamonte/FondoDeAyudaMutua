@@ -116,12 +116,39 @@ export class RegistrarEntregaDistintivoDto {
   @IsIn(['TITULAR', 'TERCERO'])
   tipoEntrega?: 'TITULAR' | 'TERCERO';
 
-  @ApiPropertyOptional({ example: 1, description: 'ID de autorización OTP verificada (obligatorio si tipoEntrega = TERCERO)' })
-  @ValidateIf((o) => o.tipoEntrega === 'TERCERO')
+  @ApiPropertyOptional({ example: 1, description: 'ID de autorización OTP/enlace (opcional si se suben los 3 documentos directamente desde el sistema)' })
+  @IsOptional()
   @Type(() => Number)
   @IsInt()
-  @Min(1, { message: 'Debe verificar el código de autorización para entrega a tercero.' })
+  @Min(1, { message: 'El ID de autorización de tercero no es válido.' })
   autorizacionTerceroId?: number;
+
+  @ApiPropertyOptional({ example: '41234567', description: 'DNI de quien recoge (obligatorio si tipoEntrega = TERCERO sin autorización previa)' })
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined || value === null ? undefined : String(value).trim()))
+  @IsString()
+  @Matches(/^\d{8,12}$/, { message: 'El DNI de quien recoge debe tener entre 8 y 12 dígitos.' })
+  terceroDni?: string;
+
+  @ApiPropertyOptional({ example: 'MARIA ELENA QUISPE LOPEZ', description: 'Nombre completo de quien recoge' })
+  @IsOptional()
+  @Transform(({ value }) => (value === undefined || value === null ? undefined : String(value).trim()))
+  @IsString()
+  @MinLength(4, { message: 'Ingrese el nombre completo de quien recoge.' })
+  @MaxLength(200)
+  terceroNombre?: string;
+
+  @ApiPropertyOptional({ example: 'Cónyuge / Conviviente' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  terceroParentesco?: string;
+
+  @ApiPropertyOptional({ example: '984123456' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(25)
+  terceroCelular?: string;
 
   @ApiPropertyOptional({ description: 'Carta Poder en Base64 Data URI (obligatoria si no fue subida previamente por enlace)' })
   @IsOptional()

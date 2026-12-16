@@ -143,6 +143,11 @@ export default function DistintivoWorkspace({
   const [terceroCelular, setTerceroCelular] = useState('');
   const [terceroParentesco, setTerceroParentesco] = useState('');
   const [modoOtroParentesco, setModoOtroParentesco] = useState(false);
+  const [buscandoDniTercero, setBuscandoDniTercero] = useState(false);
+  const [infoDniTercero, setInfoDniTercero] = useState<{
+    mensaje: string;
+    tipo: 'local' | 'externo' | 'warn';
+  } | null>(null);
   const [canalOtpTercero, setCanalOtpTercero] = useState<'AMBOS' | 'CORREO' | 'WHATSAPP'>('AMBOS');
   const [autorizacionTercero, setAutorizacionTercero] = useState<AutorizacionTerceroResult | null>(null);
   const [codigoOtpTercero, setCodigoOtpTercero] = useState('');
@@ -632,6 +637,7 @@ export default function DistintivoWorkspace({
     setTerceroNombre('');
     setTerceroCelular('');
     setTerceroParentesco('');
+    setInfoDniTercero(null);
     setAutorizacionTercero(null);
     setCodigoOtpTercero('');
     setOtpVerificado(false);
@@ -880,6 +886,62 @@ export default function DistintivoWorkspace({
       }
     } finally {
       setProbandoSecugen(false);
+    }
+  };
+
+  const handleBuscarDniTercero = async (dniOverride?: string) => {
+    const dniLimpio = (dniOverride ?? terceroDni).replace(/\D/g, '').trim();
+    if (!/^\d{8}$/.test(dniLimpio)) {
+      setInfoDniTercero({
+        mensaje: 'Ingrese un DNI de 8 dígitos para buscar.',
+        tipo: 'warn',
+      });
+      return;
+    }
+    setBuscandoDniTercero(true);
+    setInfoDniTercero(null);
+    try {
+      const res = await api.get(`/distintivo/tercero/buscar-dni/${dniLimpio}`);
+      const d = res.data?.data;
+      if (d?.encontrado && d?.nombreCompleto) {
+        setTerceroNombre(d.nombreCompleto);
+        if (d.celular && !terceroCelular.trim()) {
+          setTerceroCelular(d.celular);
+        }
+        if (d.parentescoSugerido && !terceroParentesco.trim()) {
+          setTerceroParentesco(d.parentescoSugerido);
+        }
+        if (d.fuente === 'LOCAL_TERCERO') {
+          setInfoDniTercero({
+            mensaje: `✓ Registrado en el sistema (${d.entregasPreviasComoTercero || 0} entrega(s) previa(s) como tercero).`,
+            tipo: 'local',
+          });
+        } else if (d.fuente === 'LOCAL_LEGACY') {
+          setInfoDniTercero({
+            mensaje: '✓ Encontrado en el padrón CIP.',
+            tipo: 'local',
+          });
+        } else {
+          setInfoDniTercero({
+            mensaje: '✓ Encontrado vía API externa (RENIEC).',
+            tipo: 'externo',
+          });
+        }
+      } else {
+        setInfoDniTercero({
+          mensaje: d?.requiereTokenExterno
+            ? 'No figura en registros previos del sistema. Ingrese el nombre manualmente (o configure DNI_API_TOKEN).'
+            : 'No encontrado. Ingrese el nombre manualmente.',
+          tipo: 'warn',
+        });
+      }
+    } catch {
+      setInfoDniTercero({
+        mensaje: 'No se pudo consultar el DNI. Puede ingresar el nombre manualmente.',
+        tipo: 'warn',
+      });
+    } finally {
+      setBuscandoDniTercero(false);
     }
   };
 
@@ -2745,17 +2807,45 @@ export default function DistintivoWorkspace({
                         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                           <div>
                             <label className="label-field text-xs">DNI de quien recoge *</label>
-                            <input
-                              type="text"
-                              value={terceroDni}
-                              onChange={(e) => {
-                                setTerceroDni(e.target.value.replace(/\D/g, ''));
-                                setOtpVerificado(false);
-                              }}
-                              placeholder="Ej: 45123456"
-                              maxLength={12}
-                              className="input-field text-sm font-mono"
-                            />
+                            <div className="flex gap-1.5">
+                              <input
+                                type="text"
+                                value={terceroDni}
+                                onChange={(e) => {
+                                  const val = e.target.value.replace(/\D/g, '');
+                                  setTerceroDni(val);
+                                  setOtpVerificado(false);
+                                  setInfoDniTercero(null);
+                                  if (val.length === 8) {
+                                    void handleBuscarDniTercero(val);
+                                  }
+                                }}
+                                placeholder="Ej: 45123456"
+                                maxLength={12}
+                                className="input-field text-sm font-mono flex-1 min-w-0"
+                              />
+                              <button
+                                type="button"
+                                disabled={buscandoDniTercero || terceroDni.replace(/\D/g, '').length !== 8}
+                                onClick={() => handleBuscarDniTercero()}
+                                className="btn-secondary text-xs px-2.5 shrink-0 disabled:opacity-50"
+                              >
+                                {buscandoDniTercero ? '...' : 'Buscar'}
+                              </button>
+                            </div>
+                            {infoDniTercero && (
+                              <p
+                                className={`text-[11px] mt-1 font-medium ${
+                                  infoDniTercero.tipo === 'local'
+                                    ? 'text-success'
+                                    : infoDniTercero.tipo === 'externo'
+                                      ? 'text-blue-700'
+                                      : 'text-amber-700'
+                                }`}
+                              >
+                                {infoDniTercero.mensaje}
+                              </p>
+                            )}
                           </div>
                           <div className="md:col-span-2">
                             <label className="label-field text-xs">Nombre completo de quien recoge *</label>
@@ -2786,6 +2876,7 @@ export default function DistintivoWorkspace({
                                   setModoOtroParentesco(true);
                                   if (PARENTESCOS_TERCERO.includes(terceroParentesco)) {
                                     setTerceroParentesco('');
+    setInfoDniTercero(null);
                                   }
                                 } else {
                                   setModoOtroParentesco(false);

@@ -5286,4 +5286,167 @@ export class DistintivoService {
       aceptaAutorizacionTercero: true,
     };
   }
+
+  /**
+   * Busca los datos de una persona por DNI (8 dígitos) para agilizar el registro de Terceros:
+   * 1) Primero busca en APP_DB (entregas/autorizaciones previas) -> gratis, instantáneo y detecta si ya recogió antes.
+   * 2) Luego busca en LEGACY_DB (TPersona + TDocumentoPersona, solo lectura SELECT).
+   * 3) Solo si no existe localmente y hay DNI_API_TOKEN configurado, consulta la API externa gratuita (apisperu / decolecta).
+   */
+  async buscarPersonaPorDniParaTercero(dniRaw: string) {
+    const dni = String(dniRaw || '').replace(/\D+/g, '').trim();
+    if (!/^\d{8}$/.test(dni)) {
+      throw new BadRequestException('Ingrese un DNI válido de 8 dígitos.');
+    }
+
+    // 1. Buscar en APP_DB (entregas y autorizaciones previas como tercero)
+    const [prevEntregasRows, prevAutRows, legacyRows] = await Promise.all([
+      this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT
+          COUNT(*) AS total,
+          MAX(tercero_nombre_completo) AS nombre_completo,
+          MAX(tercero_celular) AS celular,
+          MAX(tercero_parentesco) AS parentesco
+        FROM dbo.distintivo_entregas
+        WHERE tercero_dni = ${dni}
+          AND estado = 'ENTREGADO'`,
+      ).catch(() => []),
+      this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT TOP 1
+          tercero_nombre_completo AS nombre_completo,
+          tercero_celular AS celular,
+          tercero_parentesco AS parentesco
+        FROM dbo.distintivo_autorizaciones_tercero
+        WHERE tercero_dni = ${dni}
+        ORDER BY id DESC`,
+      ).catch(() => []),
+      this.legacyService.runReadOnlyQuery<any>(
+        `SELECT TOP 1
+          LTRIM(RTRIM(ISNULL(p.cNombres, ''))) AS nombres,
+          LTRIM(RTRIM(ISNULL(p.cApPaterno, ''))) AS apellidoPaterno,
+          LTRIM(RTRIM(ISNULL(p.cApMaterno, ''))) AS apellidoMaterno,
+          LTRIM(RTRIM(COALESCE(NULLIF(LTRIM(RTRIM(p.cNroCelular1)), ''), NULLIF(LTRIM(RTRIM(p.cTelefonoFijo)), ''), ''))) AS celular
+        FROM TDocumentoPersona doc
+        INNER JOIN TPersona p ON p.nIdPersona = doc.nIdPersona
+        WHERE LTRIM(RTRIM(doc.cDocumentoIdentidad)) = @dni
+        ORDER BY doc.nIdDocumentoPersona DESC`,
+        [{ name: 'dni', type: sql.VarChar, value: dni }],
+      ).catch(() => []),
+    ]);
+
+    const entregasPreviasComoTercero = this.toNum(prevEntregasRows?.[0]?.total, 0);
+    const nombreLocalTercero = String(
+      prevEntregasRows?.[0]?.nombre_completo || prevAutRows?.[0]?.nombre_completo || '',
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (nombreLocalTercero) {
+      return {
+        encontrado: true,
+        fuente: 'LOCAL_TERCERO' as const,
+        dni,
+        nombreCompleto: nombreLocalTercero,
+        celular:
+          String(prevEntregasRows?.[0]?.celular || prevAutRows?.[0]?.celular || '').trim() || null,
+        parentescoSugerido:
+          String(prevEntregasRows?.[0]?.parentesco || prevAutRows?.[0]?.parentesco || '').trim() ||
+          null,
+        entregasPreviasComoTercero,
+        requiereTokenExterno: false,
+      };
+    }
+
+    const leg = legacyRows?.[0];
+    if (leg) {
+      const nombreLegacy = `${leg.nombres || ''} ${leg.apellidoPaterno || ''} ${leg.apellidoMaterno || ''}`
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (nombreLegacy) {
+        return {
+          encontrado: true,
+          fuente: 'LOCAL_LEGACY' as const,
+          dni,
+          nombreCompleto: nombreLegacy,
+          celular: String(leg.celular || '').trim() || null,
+          parentescoSugerido: null,
+          entregasPreviasComoTercero,
+          requiereTokenExterno: false,
+        };
+      }
+    }
+
+    // 2. Respaldo API externa gratuita (si hay token configurado)
+    const token = String(process.env.DNI_API_TOKEN || '').trim();
+    const provider = String(process.env.DNI_API_PROVIDER || 'apisperu')
+      .trim()
+      .toLowerCase();
+
+    if (!token) {
+      return {
+        encontrado: false,
+        fuente: 'NO_ENCONTRADO' as const,
+        dni,
+        nombreCompleto: null,
+        celular: null,
+        parentescoSugerido: null,
+        entregasPreviasComoTercero,
+        requiereTokenExterno: true,
+      };
+    }
+
+    try {
+      let url = `https://dniruc.apisperu.com/api/v1/dni/${dni}?token=${encodeURIComponent(token)}`;
+      const headers: Record<string, string> = { Accept: 'application/json' };
+
+      if (provider === 'decolecta') {
+        url = `https://api.decolecta.com/v1/reniec/dni?numero=${dni}`;
+        headers.Authorization = `Bearer ${token}`;
+      } else if (provider === 'apisnetpe') {
+        url = `https://api.apis.net.pe/v2/reniec/dni?numero=${dni}`;
+        headers.Authorization = `Bearer ${token}`;
+      }
+
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers,
+        signal: AbortSignal.timeout(5000),
+      });
+      if (resp.ok) {
+        const json: any = await resp.json();
+        const nombres = String(json?.nombres || json?.first_name || '').trim();
+        const apPat = String(json?.apellidoPaterno || json?.first_last_name || '').trim();
+        const apMat = String(json?.apellidoMaterno || json?.second_last_name || '').trim();
+        const full = String(json?.nombreCompleto || json?.full_name || `${nombres} ${apPat} ${apMat}`)
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        if (full) {
+          return {
+            encontrado: true,
+            fuente: 'API_EXTERNA' as const,
+            dni,
+            nombreCompleto: full.toUpperCase(),
+            celular: null,
+            parentescoSugerido: null,
+            entregasPreviasComoTercero,
+            requiereTokenExterno: false,
+          };
+        }
+      }
+    } catch {
+      // Silencioso si falla red o timeout de API externa; permite ingreso manual
+    }
+
+    return {
+      encontrado: false,
+      fuente: 'NO_ENCONTRADO' as const,
+      dni,
+      nombreCompleto: null,
+      celular: null,
+      parentescoSugerido: null,
+      entregasPreviasComoTercero,
+      requiereTokenExterno: false,
+    };
+  }
 }

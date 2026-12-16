@@ -399,6 +399,16 @@ export class DistintivoController {
     return this.ok(data);
   }
 
+  @Get('tercero/buscar-dni/:dni')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...ROLES_DISTINTIVO)
+  @ApiOperation({ summary: 'Buscar persona por DNI (primero en BD local y luego en API gratuita RENIEC) para registro de tercero' })
+  async buscarDniParaTercero(@Param('dni') dni: string) {
+    const data = await this.distintivoService.buscarPersonaPorDniParaTercero(dni);
+    return this.ok(data);
+  }
+
   @Get('tercero/:autorizacionId/estado')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)

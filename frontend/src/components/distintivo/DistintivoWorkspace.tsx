@@ -2228,25 +2228,71 @@ export default function DistintivoWorkspace({
                                 </strong>
                               </div>
                             </div>
-                            {validacion.enlacePdfDeuda && (
-                              <div className="flex flex-wrap items-center gap-2 pt-1">
-                                <button
-                                  type="button"
-                                  onClick={handleEnviarWhatsappValidacion}
-                                  className="btn-success text-xs"
-                                >
-                                  Enviar Detalle de Deuda + PDF por WhatsApp
-                                </button>
-                                <a
-                                  href={validacion.enlacePdfDeuda}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="btn-secondary text-xs"
-                                >
-                                  Ver PDF
-                                </a>
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                disabled={buscando}
+                                onClick={() => handleBuscarValidar({ preventDefault: () => {} } as React.FormEvent)}
+                                className="btn-primary text-xs disabled:opacity-60"
+                              >
+                                {buscando ? 'Actualizando...' : 'Actualizar / Verificar Pago'}
+                              </button>
+                              {validacion.enlacePdfDeuda && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={handleEnviarWhatsappValidacion}
+                                    className="btn-success text-xs"
+                                  >
+                                    Enviar Detalle de Deuda + PDF por WhatsApp
+                                  </button>
+                                  <a
+                                    href={validacion.enlacePdfDeuda}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="btn-secondary text-xs"
+                                  >
+                                    Ver PDF
+                                  </a>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Desglose específico para multas pendientes */}
+                        {al.codigo === 'MULTA_PENDIENTE' && (
+                          <div className="space-y-2">
+                            <div className="p-3 rounded bg-white border border-red-200 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                              <div>
+                                <span className="text-text-sec block">Multas Pendientes</span>
+                                <strong className="font-mono text-error">
+                                  {String((al.datos as any)?.cantidadMultas ?? 1)} multa(s)
+                                </strong>
                               </div>
-                            )}
+                              <div>
+                                <span className="text-text-sec block">Total Multas</span>
+                                <strong className="font-mono text-error text-sm">
+                                  S/ {Number((al.datos as any)?.totalMultas ?? validacion.montoAdeudado ?? 0).toFixed(2)}
+                                </strong>
+                              </div>
+                              <div>
+                                <span className="text-text-sec block">Detalle</span>
+                                <strong className="text-text-main">
+                                  {String((al.datos as any)?.detalle || 'Multa pendiente en Caja')}
+                                </strong>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                disabled={buscando}
+                                onClick={() => handleBuscarValidar({ preventDefault: () => {} } as React.FormEvent)}
+                                className="btn-primary text-xs disabled:opacity-60"
+                              >
+                                {buscando ? 'Actualizando...' : 'Actualizar / Verificar Pago'}
+                              </button>
+                            </div>
                           </div>
                         )}
 
@@ -2334,25 +2380,35 @@ export default function DistintivoWorkspace({
                                 </span>
                               </div>
                             </div>
-                            {validacion.enlacePdfDeuda && (
-                              <div className="flex flex-wrap items-center gap-2 pt-1">
-                                <button
-                                  type="button"
-                                  onClick={handleEnviarWhatsappValidacion}
-                                  className="btn-success text-xs"
-                                >
-                                  Enviar Detalle de Deuda + PDF por WhatsApp
-                                </button>
-                                <a
-                                  href={validacion.enlacePdfDeuda}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="btn-secondary text-xs"
-                                >
-                                  Ver PDF
-                                </a>
-                              </div>
-                            )}
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                disabled={buscando}
+                                onClick={() => handleBuscarValidar({ preventDefault: () => {} } as React.FormEvent)}
+                                className="btn-primary text-xs disabled:opacity-60"
+                              >
+                                {buscando ? 'Actualizando...' : 'Actualizar / Verificar Pago'}
+                              </button>
+                              {validacion.enlacePdfDeuda && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={handleEnviarWhatsappValidacion}
+                                    className="btn-success text-xs"
+                                  >
+                                    Enviar Detalle de Deuda + PDF por WhatsApp
+                                  </button>
+                                  <a
+                                    href={validacion.enlacePdfDeuda}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="btn-secondary text-xs"
+                                  >
+                                    Ver PDF
+                                  </a>
+                                </>
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>

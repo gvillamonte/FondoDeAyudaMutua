@@ -1175,11 +1175,13 @@ export class DistintivoService {
         .slice(0, 5)
         .map((m) => `${m.descripcion || 'Multa'} (S/ ${this.toNum(m.monto, 0).toFixed(2)})`)
         .join(', ');
+      const habilidadAlDia =
+        !esTemporal && fechaUltPagoIso !== null && fechaUltPagoIso >= campana.fechaCorteOrdinario;
       pushBloqueo(
         'MULTA_PENDIENTE',
         'MULTA_PENDIENTE',
         'Colegiado con MULTAS PENDIENTES — Entrega bloqueada',
-        `Registra ${multasPendientes.length} multa(s) pendiente(s) de pago por un total de S/ ${totalMultas.toFixed(2)} (${detalleMultas}). Debe regularizar en el módulo de Caja.`,
+        `${habilidadAlDia ? 'Sus pagos de habilidad están al día, pero registra' : 'Registra'} ${multasPendientes.length} multa(s) pendiente(s) de pago por un total de S/ ${totalMultas.toFixed(2)} (${detalleMultas}). Debe regularizar en el módulo de Caja.`,
         {
           cantidadMultas: multasPendientes.length,
           totalMultas,

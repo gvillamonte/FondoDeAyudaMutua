@@ -2453,7 +2453,7 @@ export class DistintivoService {
     userAgent?: string,
   ) {
     let rawVale = String(dto.numeroVale || '').trim();
-    const usarTicketAutomatico = !rawVale;
+    let usarTicketAutomatico = !rawVale;
     if (usarTicketAutomatico) {
       const dispRows = await this.prisma.$queryRaw<any[]>(
         Prisma.sql`SELECT TOP 1 id, numero_ticket
@@ -2785,7 +2785,8 @@ export class DistintivoService {
         Prisma.sql`SELECT TOP 1 id, nombre, almacen_id AS almacenId,
             ISNULL(huellero_activo, 1) AS huelleroActivo,
             ISNULL(firma_activa, 1) AS firmaActiva,
-            ISNULL(padron_activo, 0) AS padronActivo
+            ISNULL(padron_activo, 0) AS padronActivo,
+            ISNULL(tickets_auto_activo, 0) AS ticketsAutoActivo
           FROM dbo.locales
           WHERE id = ${localIdEfectivo} AND activo = 1`,
       );
@@ -2800,6 +2801,10 @@ export class DistintivoService {
       padronActivoSede = locRow.padronActivo !== null && locRow.padronActivo !== undefined
         ? this.toBool(locRow.padronActivo)
         : false;
+      if (this.toBool(locRow.ticketsAutoActivo)) {
+        usarTicketAutomatico = true;
+        rawVale = '';
+      }
       const almDeLocal =
         locRow.almacenId !== null && locRow.almacenId !== undefined
           ? this.toNum(locRow.almacenId)

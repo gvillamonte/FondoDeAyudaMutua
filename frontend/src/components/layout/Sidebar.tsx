@@ -334,15 +334,20 @@ export default function Sidebar({
         })
         .map((item) => {
           if (!item.children) return item;
-          if (modulos.includes(item.id)) return item;
-          const filteredChildren = item.children.filter((c) => {
+          const sinAdminTickets = item.children.filter(
+            (c) => c.href !== '/dashboard/usuarios/tickets',
+          );
+          if (modulos.includes(item.id)) {
+            return { ...item, children: sinAdminTickets };
+          }
+          const filteredChildren = sinAdminTickets.filter((c) => {
             const cleanHref = c.href.split('?')[0];
             const pathId = cleanHref.replace('/dashboard/', '');
             return modulos.includes(pathId) || modulos.includes(cleanHref);
           });
           return {
             ...item,
-            children: filteredChildren.length > 0 ? filteredChildren : item.children,
+            children: filteredChildren.length > 0 ? filteredChildren : sinAdminTickets,
           };
         });
     }

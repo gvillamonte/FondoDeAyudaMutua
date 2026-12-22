@@ -388,7 +388,9 @@ export default function DistintivoWorkspace({
   const huelleroActivoSede = localActual ? localActual.huelleroActivo !== false : true;
   const firmaActivaSede = localActual ? localActual.firmaActiva !== false : true;
   const padronActivoSede = localActual ? Boolean(localActual.padronActivo) : false;
-  const ticketsAutoActivoSede = localActual ? Boolean(localActual.ticketsAutoActivo) : false;
+  const ticketsAutoActivoSede = localActual
+    ? Boolean(localActual.ticketsAutoActivo)
+    : Boolean(catalogos?.locales?.some((l) => l.ticketsAutoActivo));
   const sinContactoColegiado = Boolean(
     validacion?.elegible &&
       (validacion.alertas?.some((a) => a.codigo === 'CONTACTO_INCOMPLETO') ||

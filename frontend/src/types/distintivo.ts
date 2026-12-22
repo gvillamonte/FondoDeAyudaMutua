@@ -182,6 +182,7 @@ export interface ValidacionDistintivoResult {
       numeroVale?: string | null;
       numeroPadron?: string | null;
       comboNombre?: string | null;
+      comboImagenBase64?: string | null;
       itemsResumen?: string | null;
       tipoEntrega?: 'TITULAR' | 'TERCERO' | null;
       terceroNombreCompleto?: string | null;

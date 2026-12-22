@@ -129,64 +129,101 @@ export function ValidacionDetalleModal({
         {/* Cuerpo con toda la información */}
         <div className="p-5 overflow-y-auto space-y-4 bg-[#F8FAFC]">
           {esYaEntregado && (
-            <div className="p-4 rounded-lg border-2 border-red-500 bg-red-50 text-red-950 space-y-2.5">
+            <div className="p-4 rounded-lg border-2 border-red-500 bg-red-50 text-red-950 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-base font-bold text-red-900">
                   El distintivo ya se entregó al colegiado
                 </h4>
                 {entregaPrevia?.codigo && (
-                  <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-white border border-red-300 text-red-900">
+                  <span className="text-xs font-mono font-bold px-2.5 py-1 rounded bg-white border border-red-300 text-red-900">
                     {entregaPrevia.codigo}
                   </span>
                 )}
               </div>
-              <div className="p-3 rounded bg-white border border-red-200 grid grid-cols-2 md:grid-cols-3 gap-3 text-xs">
-                <div>
-                  <span className="text-text-sec block">Distintivo Entregado</span>
-                  <strong className="text-text-main">
-                    {entregaPrevia?.itemsResumen ||
-                      entregaPrevia?.comboNombre ||
-                      'Distintivo Institucional'}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-text-sec block">Fecha y Hora de Entrega</span>
-                  <strong className="font-mono text-text-main">
-                    {formatFechaHoraPe(entregaPrevia?.fechaEntrega)}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-text-sec block">Sede de Entrega</span>
-                  <strong className="text-text-main">
-                    {entregaPrevia?.localNombre || 'No registrada'}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-text-sec block">Recibido por</span>
-                  {entregaPrevia?.tipoEntrega === 'TERCERO' ? (
-                    <strong className="text-[#8f0404]">
-                      TERCERO (Carta Poder): {entregaPrevia.terceroNombreCompleto || '—'} (DNI{' '}
-                      {entregaPrevia.terceroDni || '—'})
-                    </strong>
-                  ) : (
-                    <strong className="text-text-main">
-                      TITULAR — {colegiado.nombreCompleto} (CIP {colegiado.cip})
-                    </strong>
+
+              {entregaPrevia?.tipoEntrega === 'TERCERO' && (
+                <div className="p-3.5 rounded-lg border-2 border-amber-500 bg-amber-100 text-amber-950 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-extrabold uppercase tracking-wide text-amber-900">
+                      ENTREGADO A TERCERA PERSONA (CARTA PODER)
+                    </div>
+                    <div className="text-sm font-bold text-text-main">
+                      Recogió: {entregaPrevia.terceroNombreCompleto || '—'}{' '}
+                      <span className="font-mono text-xs font-semibold text-amber-900">
+                        (DNI {entregaPrevia.terceroDni || '—'})
+                      </span>
+                    </div>
+                  </div>
+                  {entregaPrevia.codigoVerificacionTercero && (
+                    <span className="px-2.5 py-1 rounded bg-white border border-amber-400 font-mono text-xs font-bold text-amber-950">
+                      Cód. {entregaPrevia.codigoVerificacionTercero}
+                    </span>
                   )}
                 </div>
-                <div>
-                  <span className="text-text-sec block">Entregado por (Operador)</span>
-                  <strong className="text-text-main">
-                    {entregaPrevia?.entregadoPorNombre || 'Usuario del sistema'}
-                  </strong>
-                </div>
-                <div>
-                  <span className="text-text-sec block">Código / Vale / Padrón</span>
-                  <strong className="font-mono text-text-main">
-                    {entregaPrevia?.codigo || '—'}
-                    {entregaPrevia?.numeroVale ? ` • Vale #${entregaPrevia.numeroVale}` : ''}
-                    {entregaPrevia?.numeroPadron ? ` • Padrón #${entregaPrevia.numeroPadron}` : ''}
-                  </strong>
+              )}
+
+              <div className="p-3.5 rounded-lg bg-white border border-red-200 flex flex-col sm:flex-row gap-4 items-start">
+                {entregaPrevia?.comboImagenBase64 && (
+                  <div className="shrink-0 w-28 h-28 rounded-lg border border-border-main bg-slate-50 p-1.5 flex items-center justify-center">
+                    <img
+                      src={
+                        entregaPrevia.comboImagenBase64.startsWith('data:')
+                          ? entregaPrevia.comboImagenBase64
+                          : `data:image/png;base64,${entregaPrevia.comboImagenBase64}`
+                      }
+                      alt={entregaPrevia.comboNombre || 'Producto entregado'}
+                      className="max-w-full max-h-full object-contain"
+                    />
+                  </div>
+                )}
+
+                <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs w-full">
+                  <div className="sm:col-span-2 lg:col-span-1">
+                    <span className="text-text-sec block">Producto / Distintivo Recibido</span>
+                    <strong className="text-text-main text-sm">
+                      {entregaPrevia?.itemsResumen ||
+                        entregaPrevia?.comboNombre ||
+                        'Distintivo Institucional'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-text-sec block">Cuándo se entregó (Fecha y Hora)</span>
+                    <strong className="font-mono text-text-main">
+                      {formatFechaHoraPe(entregaPrevia?.fechaEntrega)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-text-sec block">Dónde se entregó (Sede / Local)</span>
+                    <strong className="text-text-main">
+                      {entregaPrevia?.localNombre || 'No registrada'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-text-sec block">Modalidad / Quién recibió</span>
+                    {entregaPrevia?.tipoEntrega === 'TERCERO' ? (
+                      <strong className="text-[#8f0404]">
+                        TERCERO — {entregaPrevia.terceroNombreCompleto || '—'} (DNI{' '}
+                        {entregaPrevia.terceroDni || '—'})
+                      </strong>
+                    ) : (
+                      <strong className="text-text-main">
+                        TITULAR — {colegiado.nombreCompleto}
+                      </strong>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-text-sec block">Entregado por (Operador)</span>
+                    <strong className="text-text-main">
+                      {entregaPrevia?.entregadoPorNombre || 'Usuario del sistema'}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-text-sec block">N° Ticket / Padrón</span>
+                    <strong className="font-mono text-text-main">
+                      {entregaPrevia?.numeroVale ? `Ticket #${entregaPrevia.numeroVale}` : 'Sin ticket'}
+                      {entregaPrevia?.numeroPadron ? ` • Padrón #${entregaPrevia.numeroPadron}` : ''}
+                    </strong>
+                  </div>
                 </div>
               </div>
             </div>

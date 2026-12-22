@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Download, Eye } from 'lucide-react';
 import QRCode from 'qrcode';
 import api from '@/lib/api';
+import Swal from 'sweetalert2';
 import { swalAdvertencia, swalError, swalExito } from '@/lib/swal';
 import {
   capturarHuellaSecuGen,
@@ -1440,6 +1441,18 @@ export default function DistintivoWorkspace({
 
     reiniciarFlujo();
     setBuscando(true);
+    if (typeof window !== 'undefined') {
+      void Swal.fire({
+        title: 'Validando colegiado...',
+        html: '<div style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:6px 0;"><div style="width:40px;height:40px;border:4px solid #E2E8F0;border-top-color:#8f0404;border-radius:9999px;animation:spin 0.8s linear infinite;"></div><span style="font-size:13px;color:#475569;">Verificando conexión a internet, stock disponible y requisitos del colegiado...</span></div>',
+        allowOutsideClick: false,
+        allowEscapeKey: false,
+        showConfirmButton: false,
+        customClass: {
+          popup: 'rounded-xl border border-slate-200 shadow-2xl',
+        },
+      });
+    }
     try {
       // 1. Validar internamente stock en vivo del almacén/sede antes de validar al colegiado
       const catRes = await api.get('/distintivo/catalogos');
@@ -1470,6 +1483,7 @@ export default function DistintivoWorkspace({
                   : `"${c.productoNombre}" (disponible: ${c.stockPorAlmacen?.[almacenEf] ?? 0} ${c.unidadBaseAbreviatura}, requerido: ${c.cantidad} ${c.unidadBaseAbreviatura})`,
               )
               .join(', ');
+            Swal.close();
             setMostrarAlertaStock(true);
             setErrorFlujo(
               `Sin stock suficiente en el almacén seleccionado para "${comboCheck.nombre}": ${detalle}. Ingrese stock en Almacén antes de continuar.`,
@@ -1481,6 +1495,7 @@ export default function DistintivoWorkspace({
             (p) => p.usaStock === false || (p.stockPorAlmacen?.[almacenEf] ?? 0) > 0,
           );
           if (!algunoConStock) {
+            Swal.close();
             setMostrarAlertaStock(true);
             setErrorFlujo(
               'No hay stock disponible en el almacén seleccionado. Ingrese stock en Almacén antes de validar al colegiado.',
@@ -1491,6 +1506,7 @@ export default function DistintivoWorkspace({
       }
 
       const res = await api.post('/distintivo/validar', { termino: q });
+      Swal.close();
       const data: ValidacionDistintivoResult = res.data?.data;
       setValidacion(data);
       setWaCelularCustom(data?.colegiado?.celular || '');
@@ -1522,7 +1538,6 @@ export default function DistintivoWorkspace({
         data?.casosEspeciales?.entregaPrevia?.existe ||
           data?.condicionDetectada === 'YA_ENTREGADO',
       );
-      setMostrarPopupValidacion(yaEntregado);
       const codigosAlertaEspecial = new Set([
         'FALLECIDO',
         'SUSPENDIDO',
@@ -1536,7 +1551,9 @@ export default function DistintivoWorkspace({
           data?.alertas?.some((al) => codigosAlertaEspecial.has(al.codigo)),
       );
       setMostrarAlertaEspecial(tieneEstadoEspecial);
+      setMostrarPopupValidacion(yaEntregado || (!data?.elegible && !tieneEstadoEspecial));
     } catch (err: any) {
+      Swal.close();
       if (esErrorDeRedOServidorCaido(err)) {
         setEnLinea(false);
         setMostrarModalSinConexion(true);

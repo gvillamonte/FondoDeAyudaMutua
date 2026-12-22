@@ -836,6 +836,16 @@ export class DistintivoService {
               u.nombre_completo AS entregado_por_nombre,
               l.nombre AS local_nombre,
               cb.nombre AS combo_nombre,
+              COALESCE(
+                cb.imagen_base64,
+                (
+                  SELECT TOP 1 cb2.imagen_base64
+                  FROM dbo.distintivo_entrega_items di
+                  INNER JOIN dbo.almacen_combo_componentes cc ON cc.producto_id = di.producto_id
+                  INNER JOIN dbo.almacen_combos cb2 ON cb2.id = cc.combo_id
+                  WHERE di.entrega_id = e.id AND cb2.imagen_base64 IS NOT NULL
+                )
+              ) AS combo_imagen_base64,
               ISNULL((
                 SELECT nombre_item AS nombreItem, codigo_referencia AS codigoReferencia
                 FROM dbo.distintivo_entrega_items
@@ -1451,6 +1461,9 @@ export class DistintivoService {
         numeroVale: entregaPrevia?.numero_vale || null,
         numeroPadron: entregaPrevia?.numero_padron || null,
         comboNombre: entregaPrevia?.combo_nombre || null,
+        comboImagenBase64: entregaPrevia?.combo_imagen_base64
+          ? String(entregaPrevia.combo_imagen_base64)
+          : null,
         itemsResumen: entregaPreviaItemsResumen || entregaPrevia?.combo_nombre || null,
         tipoEntrega: (entregaPrevia
           ? String(entregaPrevia.tipo_entrega || 'TITULAR') === 'TERCERO'

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
@@ -24,16 +25,24 @@ import { extractClientIp } from '../common/utils/client-ip.util';
 import { DistintivoService } from './distintivo.service';
 import { DistintivoReporteService } from './distintivo-reporte.service';
 import {
+  ActualizarBiometriaEntregaDto,
   ActualizarConfigSedeDto,
+  ActualizarNumeroPadronEntregaDto,
+  ActualizarNumeroValeEntregaDto,
+  ActualizarTicketUsuarioDto,
   AnularEntregaDistintivoDto,
+  CambiarEstadoTicketAdminDto,
   CrearFirmaRemotaDto,
   GuardarFirmaPublicaDto,
   HabilitarExcepcionValidacionDto,
+  HabilitarRegularizacionTerceroDto,
   ListarReporteDistintivoQueryDto,
   ReenviarNotificacionDistintivoDto,
   RegistrarEntregaDistintivoDto,
   RegistrarPreregistroTerceroPublicoDto,
+  RegistrarTicketsUsuarioDto,
   RegistrarWhatsappValidacionDto,
+  RegularizarEntregaTerceroDto,
   SolicitarCodigoTerceroDto,
   SolicitarEnlaceTerceroPublicoDto,
   SubirDocumentosTerceroPublicoDto,
@@ -434,6 +443,23 @@ export class DistintivoController {
     return this.ok(data);
   }
 
+  @Delete('tercero/:autorizacionId/documentos')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...ROLES_DISTINTIVO)
+  @ApiOperation({ summary: 'Eliminar todos los documentos de tercero y cancelar autorización previa (cuando recoge el titular)' })
+  async eliminarDocumentosTercero(
+    @Param('autorizacionId', ParseIntPipe) autorizacionId: number,
+    @Req() req: any,
+  ) {
+    const data = await this.distintivoService.eliminarAutorizacionTercero(
+      autorizacionId,
+      req.user?.userId,
+      extractClientIp(req),
+    );
+    return this.ok(data);
+  }
+
   @Get('entregas/:id/documento/:tipo')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -564,6 +590,16 @@ export class DistintivoController {
     return { success: true, data };
   }
 
+  @Get('reporte/distribucion-diaria')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...ROLES_DISTINTIVO)
+  @ApiOperation({ summary: 'Cuadro estadístico comparativo de distribución diaria por producto y modalidad' })
+  async obtenerDistribucionDiaria(@Query() query: ListarReporteDistintivoQueryDto, @Req() req: any) {
+    const data = await this.distintivoService.obtenerDistribucionDiaria(query, req.user?.userId);
+    return { success: true, data };
+  }
+
   @Get('reporte/por-usuario/exportar-pdf')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -632,9 +668,335 @@ export class DistintivoController {
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(...ROLES_DISTINTIVO)
-  @ApiOperation({ summary: 'Validar si un N° de Padrón se encuentra disponible (no repetido)' })
-  async validarPadron(@Query('numeroPadron') numeroPadron?: string) {
-    const data = await this.distintivoService.validarNumeroPadronDisponible(numeroPadron || '');
+  @ApiOperation({ summary: 'Validar si un N° de Padrón se encuentra disponible (independiente por local/sede)' })
+  async validarPadron(
+    @Query('numeroPadron') numeroPadron?: string,
+    @Query('localId') localId?: string,
+    @Req() req?: any,
+  ) {
+    const locNum = localId ? Number(localId) : undefined;
+    const data = await this.distintivoService.validarNumeroPadronDisponible(
+      numeroPadron || '',
+      Number.isFinite(locNum) && (locNum as number) > 0 ? locNum : undefined,
+      req?.user?.sub,
+    );
+    return this.ok(data);
+  }
+
+  @Get('mis-tickets')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...ROLES_DISTINTIVO)
+  @ApiOperation({ summary: 'Listar los tickets asignados al usuario autenticado y el siguiente disponible' })
+  async listarMisTickets(
+    @Query('estado') estado?: 'TODOS' | 'DISPONIBLE' | 'USADO',
+    @Req() req?: any,
+  ) {
+    const data = await this.distintivoService.listarMisTickets(req?.user?.sub, estado);
+    return this.ok(data);
+  }
+
+  @Post('mis-tickets/validar')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...ROLES_DISTINTIVO)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Validar antes de registrar si los tickets ingresados ya están registrados o en uso' })
+  async validarMisTickets(@Body() dto: RegistrarTicketsUsuarioDto) {
+    const data = await this.distintivoService.validarMisTicketsDisponibles(dto);
+    return this.ok(data);
+  }
+
+  @Post('mis-tickets')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...ROLES_DISTINTIVO)
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Registrar tickets propios del usuario (por rango o individuales)' })
+  async registrarMisTickets(@Body() dto: RegistrarTicketsUsuarioDto, @Req() req: any) {
+    const data = await this.distintivoService.registrarMisTickets(
+      dto,
+      req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
+    return this.ok(data);
+  }
+
+  @Patch('mis-tickets/:id')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR', 'SUPER_ADMINISTRADOR')
+  @ApiOperation({ summary: 'Editar un ticket no utilizado (solo Administrador / Super Administrador)' })
+  async actualizarMiTicket(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarTicketUsuarioDto,
+    @Req() req: any,
+  ) {
+    const data = await this.distintivoService.actualizarMiTicket(
+      id,
+      dto,
+      req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
+    return this.ok(data);
+  }
+
+  @Delete('mis-tickets/lote/:loteUid')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...ROLES_DISTINTIVO)
+  @ApiOperation({ summary: 'Eliminar un rango o ticket unitario si ningún ticket del rango fue utilizado' })
+  async eliminarMiLoteTickets(@Param('loteUid') loteUid: string, @Req() req: any) {
+    const data = await this.distintivoService.eliminarMiLoteTickets(
+      loteUid,
+      req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
+    return this.ok(data);
+  }
+
+  @Delete('mis-tickets/:id')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...ROLES_DISTINTIVO)
+  @ApiOperation({ summary: 'Eliminar un ticket propio no utilizado (DISPONIBLE)' })
+  async eliminarMiTicket(@Param('id', ParseIntPipe) id: number, @Req() req: any) {
+    const data = await this.distintivoService.eliminarMiTicket(
+      id,
+      req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
+    return this.ok(data);
+  }
+
+  @Get('admin/tickets')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR', 'SUPER_ADMINISTRADOR')
+  @ApiOperation({ summary: 'Listar tickets de todos los usuarios para administración (solo Administrador)' })
+  async listarTicketsAdmin(
+    @Query('usuarioId') usuarioId?: string,
+    @Query('estado') estado?: 'TODOS' | 'DISPONIBLE' | 'BLOQUEADO' | 'USADO',
+  ) {
+    const uidNum = usuarioId ? Number(usuarioId) : undefined;
+    const data = await this.distintivoService.listarTicketsAdmin(
+      Number.isFinite(uidNum) && (uidNum as number) > 0 ? uidNum : undefined,
+      estado,
+    );
+    return this.ok(data);
+  }
+
+  @Get('admin/tickets/exportar-csv')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR', 'SUPER_ADMINISTRADOR')
+  @ApiOperation({ summary: 'Exportar reporte detallado de tickets en CSV (solo Administrador)' })
+  async exportarTicketsAdminCsv(
+    @Query('usuarioId') usuarioId?: string,
+    @Query('estado') estado?: 'TODOS' | 'DISPONIBLE' | 'BLOQUEADO' | 'USADO',
+    @Query('q') q?: string,
+    @Res() res?: Response,
+  ) {
+    const uidNum = usuarioId ? Number(usuarioId) : undefined;
+    const buffer = await this.reporteService.exportarTicketsAdminCsv(
+      Number.isFinite(uidNum) && (uidNum as number) > 0 ? uidNum : undefined,
+      estado,
+      q,
+    );
+    const fecha = new Date().toISOString().slice(0, 10);
+    res!.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res!.setHeader('Content-Disposition', `attachment; filename="reporte-tickets-${fecha}.csv"`);
+    res!.send(buffer);
+  }
+
+  @Get('admin/tickets/exportar-excel')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR', 'SUPER_ADMINISTRADOR')
+  @ApiOperation({ summary: 'Exportar reporte detallado de tickets en Excel (solo Administrador)' })
+  async exportarTicketsAdminExcel(
+    @Query('usuarioId') usuarioId?: string,
+    @Query('estado') estado?: 'TODOS' | 'DISPONIBLE' | 'BLOQUEADO' | 'USADO',
+    @Query('q') q?: string,
+    @Res() res?: Response,
+  ) {
+    const uidNum = usuarioId ? Number(usuarioId) : undefined;
+    const buffer = await this.reporteService.exportarTicketsAdminExcel(
+      Number.isFinite(uidNum) && (uidNum as number) > 0 ? uidNum : undefined,
+      estado,
+      q,
+    );
+    const fecha = new Date().toISOString().slice(0, 10);
+    res!.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res!.setHeader('Content-Disposition', `attachment; filename="reporte-tickets-${fecha}.xlsx"`);
+    res!.send(buffer);
+  }
+
+  @Get('admin/tickets/exportar-pdf')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR', 'SUPER_ADMINISTRADOR')
+  @ApiOperation({ summary: 'Exportar reporte detallado de tickets en PDF (solo Administrador)' })
+  async exportarTicketsAdminPdf(
+    @Query('usuarioId') usuarioId?: string,
+    @Query('estado') estado?: 'TODOS' | 'DISPONIBLE' | 'BLOQUEADO' | 'USADO',
+    @Query('q') q?: string,
+    @Res() res?: Response,
+  ) {
+    const uidNum = usuarioId ? Number(usuarioId) : undefined;
+    const buffer = await this.reporteService.exportarTicketsAdminPdf(
+      Number.isFinite(uidNum) && (uidNum as number) > 0 ? uidNum : undefined,
+      estado,
+      q,
+    );
+    const fecha = new Date().toISOString().slice(0, 10);
+    res!.setHeader('Content-Type', 'application/pdf');
+    res!.setHeader('Content-Disposition', `attachment; filename="reporte-tickets-${fecha}.pdf"`);
+    res!.send(buffer);
+  }
+
+  @Patch('admin/tickets/:id')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR', 'SUPER_ADMINISTRADOR')
+  @ApiOperation({ summary: 'Editar el número de cualquier ticket (solo Administrador)' })
+  async actualizarTicketAdmin(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarTicketUsuarioDto,
+    @Req() req: any,
+  ) {
+    const data = await this.distintivoService.actualizarTicketAdmin(
+      id,
+      dto,
+      req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
+    return this.ok(data);
+  }
+
+  @Patch('admin/tickets/:id/estado')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR', 'SUPER_ADMINISTRADOR')
+  @ApiOperation({ summary: 'Bloquear o desbloquear un ticket no utilizado (solo Administrador)' })
+  async cambiarEstadoTicketAdmin(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CambiarEstadoTicketAdminDto,
+    @Req() req: any,
+  ) {
+    const data = await this.distintivoService.cambiarEstadoTicketAdmin(
+      id,
+      dto,
+      req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
+    return this.ok(data);
+  }
+
+  @Patch('entregas/:id/habilitar-regularizacion-tercero')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR', 'SUPER_ADMINISTRADOR')
+  @ApiOperation({ summary: 'Activar o desactivar que el usuario que registró la entrega pueda regularizarla como Tercero (solo Administrador)' })
+  async habilitarRegularizacionTercero(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: HabilitarRegularizacionTerceroDto,
+    @Req() req: any,
+  ) {
+    const data = await this.distintivoService.habilitarRegularizacionTercero(
+      id,
+      dto.habilitado,
+      req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
+    return this.ok(data);
+  }
+
+  @Patch('entregas/:id/numero-vale')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR', 'SUPER_ADMINISTRADOR')
+  @ApiOperation({ summary: 'Editar número de ticket/vale de una entrega registrada (solo Administrador)' })
+  async actualizarNumeroValeEntrega(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarNumeroValeEntregaDto,
+    @Req() req: any,
+  ) {
+    const data = await this.distintivoService.actualizarNumeroValeEntrega(
+      id,
+      dto.numeroVale,
+      req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
+    return this.ok(data);
+  }
+
+  @Patch('entregas/:id/numero-padron')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('ADMINISTRADOR', 'SUPER_ADMINISTRADOR')
+  @ApiOperation({ summary: 'Editar número de padrón de una entrega registrada (solo Administrador)' })
+  async actualizarNumeroPadronEntrega(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarNumeroPadronEntregaDto,
+    @Req() req: any,
+  ) {
+    const data = await this.distintivoService.actualizarNumeroPadronEntrega(
+      id,
+      dto.numeroPadron,
+      req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
+    return this.ok(data);
+  }
+
+  @Patch('entregas/:id/regularizar-tercero')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...ROLES_DISTINTIVO)
+  @ApiOperation({ summary: 'Regularizar una entrega registrada como TITULAR a TERCERO con Carta Poder y 3 documentos' })
+  async regularizarEntregaTercero(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: RegularizarEntregaTerceroDto,
+    @Req() req: any,
+  ) {
+    const data = await this.distintivoService.regularizarEntregaTercero(
+      id,
+      dto,
+      req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
+    return this.ok(data);
+  }
+
+  @Patch('entregas/:id/cambiar-a-titular')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...ROLES_DISTINTIVO)
+  @ApiOperation({ summary: 'Cambiar una entrega registrada como TERCERO a TITULAR (Admin u operador habilitado en sede)' })
+  async cambiarEntregaATitular(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: any,
+  ) {
+    const data = await this.distintivoService.cambiarEntregaATitular(
+      id,
+      req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
     return this.ok(data);
   }
 
@@ -678,6 +1040,26 @@ export class DistintivoController {
     const data = await this.distintivoService.confirmarWhatsappEnviado(
       id,
       req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
+    return this.ok(data);
+  }
+
+  @Patch('entregas/:id/biometria')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...ROLES_DISTINTIVO)
+  @ApiOperation({ summary: 'Administrador u operador habilitado: subir o actualizar huella y/o firma de una entrega desde el reporte' })
+  async actualizarBiometriaEntrega(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarBiometriaEntregaDto,
+    @Req() req: any,
+  ) {
+    const data = await this.distintivoService.actualizarBiometriaEntrega(
+      id,
+      dto,
+      req.user?.userId ?? req.user?.sub,
       extractClientIp(req),
       req.headers?.['user-agent'],
     );

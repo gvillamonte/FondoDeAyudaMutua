@@ -7,6 +7,7 @@ import { obtenerCatalogosAlmacen } from '@/lib/almacen-catalogos-cache';
 import CombosPanel from '@/components/almacen/CombosPanel';
 import {
   AlmacenCatalogos,
+  AlmacenUbicacion,
   FormatoEtiqueta,
   ProductoListItem,
 } from '@/types/almacen';
@@ -16,6 +17,7 @@ const ROLES_ESCRITURA = ['ADMINISTRADOR', 'SUPER_ADMINISTRADOR', 'ALMACENERO'];
 export default function AlmacenProductosPage() {
   const [items, setItems] = useState<ProductoListItem[]>([]);
   const [catalogos, setCatalogos] = useState<AlmacenCatalogos>({ unidades: [], categorias: [] });
+  const [almacenes, setAlmacenes] = useState<AlmacenUbicacion[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -23,6 +25,7 @@ export default function AlmacenProductosPage() {
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [categoriaId, setCategoriaId] = useState<string>('');
+  const [almacenId, setAlmacenId] = useState<string>('');
   const [estado, setEstado] = useState<'ACTIVO' | 'INACTIVO' | 'TODOS'>('ACTIVO');
   const [usaStockFiltro, setUsaStockFiltro] = useState<'TODOS' | 'SI' | 'NO'>('TODOS');
   const [page, setPage] = useState(1);
@@ -51,12 +54,18 @@ export default function AlmacenProductosPage() {
     } catch {}
   }, []);
 
-  // Cargar catálogos desde caché compartida (1 sola petición por sesión)
+  // Cargar catálogos desde caché compartida (1 sola petición por sesión) y lista de almacenes
   useEffect(() => {
     let mounted = true;
     obtenerCatalogosAlmacen()
       .then((data) => {
         if (mounted) setCatalogos(data);
+      })
+      .catch(() => {});
+    api
+      .get('/almacen/kardex/catalogos')
+      .then((res) => {
+        if (mounted) setAlmacenes(res.data?.data?.almacenes || []);
       })
       .catch(() => {});
     return () => {
@@ -86,6 +95,7 @@ export default function AlmacenProductosPage() {
       };
       if (search) params.search = search;
       if (categoriaId) params.categoriaId = Number(categoriaId);
+      if (almacenId) params.almacenId = Number(almacenId);
       if (usaStockFiltro !== 'TODOS') params.usaStock = usaStockFiltro;
 
       const res = await api.get('/almacen/productos', { params });
@@ -98,7 +108,7 @@ export default function AlmacenProductosPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, limit, estado, usaStockFiltro, sortBy, sortDir, search, categoriaId]);
+  }, [page, limit, estado, usaStockFiltro, sortBy, sortDir, search, categoriaId, almacenId]);
 
   useEffect(() => {
     cargarProductos();
@@ -229,7 +239,7 @@ export default function AlmacenProductosPage() {
       {/* Barra de filtros */}
       <div className="card p-4">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-          <div className="md:col-span-4">
+          <div className="md:col-span-3">
             <label htmlFor="filtro-busqueda" className="label-field text-xs">
               Búsqueda (Código, EAN-13 o Nombre)
             </label>
@@ -238,12 +248,34 @@ export default function AlmacenProductosPage() {
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Ej: PRD-000001, 2000000000015 o Papel Bond..."
+              placeholder="Ej: PRD-000001, Papel Bond..."
               className="input-field text-sm"
             />
           </div>
 
-          <div className="md:col-span-3">
+          <div className="md:col-span-2">
+            <label htmlFor="filtro-almacen" className="label-field text-xs">
+              Almacén
+            </label>
+            <select
+              id="filtro-almacen"
+              value={almacenId}
+              onChange={(e) => {
+                setAlmacenId(e.target.value);
+                setPage(1);
+              }}
+              className="input-field bg-white text-sm"
+            >
+              <option value="">Todos los almacenes</option>
+              {almacenes.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.nombre}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-2">
             <label htmlFor="filtro-categoria" className="label-field text-xs">
               Categoría
             </label>
@@ -390,6 +422,7 @@ export default function AlmacenProductosPage() {
                   </button>
                 </th>
                 <th className="py-3 px-4">Unidades SUNAT (Compra / Venta)</th>
+                <th className="py-3 px-4 text-right">{almacenId ? 'Stock (Almacén)' : 'Stock'}</th>
                 <th className="py-3 px-4 text-center">
                   <button type="button" onClick={() => toggleOrden('activo')} className="hover:text-text-main font-semibold uppercase">
                     Estado{indicadorOrden('activo')}
@@ -401,13 +434,13 @@ export default function AlmacenProductosPage() {
             <tbody className="divide-y divide-border-main text-sm">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-text-sec">
+                  <td colSpan={8} className="py-10 text-center text-text-sec">
                     Cargando productos...
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-text-sec">
+                  <td colSpan={8} className="py-10 text-center text-text-sec">
                     No se encontraron productos con los filtros seleccionados.
                   </td>
                 </tr>
@@ -481,6 +514,30 @@ export default function AlmacenProductosPage() {
                           </span>
                         )}
                       </div>
+                    </td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      {prod.usaStock ? (
+                        <div>
+                          <span
+                            className={`font-mono font-bold tabular-nums ${
+                              (prod.stockActualTotal ?? 0) <= 0
+                                ? 'text-red-600'
+                                : prod.stockMinimo > 0 && (prod.stockActualTotal ?? 0) <= prod.stockMinimo
+                                  ? 'text-amber-600'
+                                  : 'text-emerald-700'
+                            }`}
+                          >
+                            {Number(prod.stockActualTotal ?? 0)} {prod.unidadBaseAbreviatura}
+                          </span>
+                          {prod.stockMinimo > 0 && (
+                            <div className="text-[11px] text-text-sec tabular-nums">
+                              Mín: {prod.stockMinimo} {prod.unidadBaseAbreviatura}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-text-sec">No aplica</span>
+                      )}
                     </td>
                     <td className="py-3 px-4 text-center whitespace-nowrap">
                       <span className={prod.activo ? 'badge-approved' : 'badge-rejected'}>

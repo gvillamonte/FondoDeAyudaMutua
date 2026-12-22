@@ -43,6 +43,7 @@ export interface ProductoListItem {
   unidadBaseAbreviatura: string;
   usaStock: boolean;
   stockMinimo: number;
+  stockActualTotal: number;
   activo: boolean;
   motivoBaja: string | null;
   fechaBaja: string | null;

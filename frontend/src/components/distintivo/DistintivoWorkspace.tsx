@@ -23,17 +23,7 @@ import {
   ValidacionDistintivoResult,
 } from '@/types/distintivo';
 import { ValidacionDetalleModal } from './ValidacionDetalleModal';
-import {
-  actualizarItemColaOffline,
-  eliminarItemColaOffline,
-  encolarEntregaOffline,
-  EntregaOfflinePendiente,
-  esErrorDeRedOServidorCaido,
-  guardarBorradorLocal,
-  limpiarBorradorLocal,
-  listarColaOffline,
-  obtenerBorradorLocal,
-} from '@/lib/distintivo-offline';
+import { esErrorDeRedOServidorCaido } from '@/lib/distintivo-offline';
 
 const ROLES_ANULACION = ['ADMINISTRADOR', 'SUPER_ADMINISTRADOR', 'SUPERVISOR_FAM'];
 
@@ -60,24 +50,13 @@ interface DistintivoWorkspaceProps {
   ocultarTabs?: boolean;
 }
 
-const getInitialFechaHoyLimaAdmin = () => {
-  if (typeof window === 'undefined') return '';
-  try {
-    const raw = localStorage.getItem('user');
-    if (!raw) return '';
-    const parsed = JSON.parse(raw);
-    const rolUp = String(parsed?.rol || '').toUpperCase();
-    if (rolUp === 'ADMINISTRADOR' || rolUp === 'SUPER_ADMINISTRADOR') {
-      return new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'America/Lima',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(new Date());
-    }
-  } catch {}
-  return '';
-};
+const getHoyLima = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Lima',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
 
 export default function DistintivoWorkspace({
   vistaInicial = 'entrega',
@@ -156,9 +135,7 @@ export default function DistintivoWorkspace({
   const [entregaRegistrada, setEntregaRegistrada] = useState<EntregaDistintivoDetalle | null>(null);
   const [reenviandoEmail, setReenviandoEmail] = useState(false);
   const [enLinea, setEnLinea] = useState(true);
-  const [colaOffline, setColaOffline] = useState<EntregaOfflinePendiente[]>([]);
-  const [sincronizandoOffline, setSincronizandoOffline] = useState(false);
-  const [borradorRestaurado, setBorradorRestaurado] = useState(false);
+  const [mostrarModalSinConexion, setMostrarModalSinConexion] = useState(false);
   const [mostrarExcepcionAdmin, setMostrarExcepcionAdmin] = useState(false);
   const [motivoExcepcionAdmin, setMotivoExcepcionAdmin] = useState('');
   const [habilitandoExcepcion, setHabilitandoExcepcion] = useState(false);
@@ -198,6 +175,9 @@ export default function DistintivoWorkspace({
     urlSubida: string;
     whatsappUrl: string;
   } | null>(null);
+  const [mostrarModalEliminarDocsTercero, setMostrarModalEliminarDocsTercero] = useState(false);
+  const [textoConfirmarEliminarDocs, setTextoConfirmarEliminarDocs] = useState('');
+  const [eliminandoDocsTercero, setEliminandoDocsTercero] = useState(false);
 
   // ================= PESTAÑA 2: REPORTE =================
   const [reporte, setReporte] = useState<ReporteDistintivoResponse | null>(null);
@@ -237,9 +217,8 @@ export default function DistintivoWorkspace({
   const [fltCip, setFltCip] = useState('');
   const [fltNombre, setFltNombre] = useState('');
   const [fltCapitulo, setFltCapitulo] = useState('');
-  const [fltFechaDesde, setFltFechaDesde] = useState<string>(() => getInitialFechaHoyLimaAdmin());
-  const [fltFechaHasta, setFltFechaHasta] = useState<string>(() => getInitialFechaHoyLimaAdmin());
-  const defaultFechaAdminAplicadaRef = useRef(false);
+  const [fltFechaDesde, setFltFechaDesde] = useState<string>(() => getHoyLima());
+  const [fltFechaHasta, setFltFechaHasta] = useState<string>(() => getHoyLima());
   const [fltEstado, setFltEstado] = useState<'TODOS' | 'ENTREGADO' | 'ANULADO'>(
     vistaInicial === 'reporte' ? 'ENTREGADO' : 'TODOS',
   );
@@ -248,14 +227,119 @@ export default function DistintivoWorkspace({
   const [fltEstadoEmail, setFltEstadoEmail] = useState<'TODOS' | 'ENVIADO' | 'PENDIENTE' | 'FALLIDO'>('TODOS');
   const [fltEstadoWa, setFltEstadoWa] = useState<'TODOS' | 'ENVIADO' | 'PENDIENTE' | 'FALLIDO'>('TODOS');
   const [fltTipoEntrega, setFltTipoEntrega] = useState<'TODOS' | 'TITULAR' | 'TERCERO'>('TODOS');
+  const [fltCartaPoder, setFltCartaPoder] = useState<'TODOS' | 'CON' | 'SIN'>('TODOS');
   const [fltCodigoVerif, setFltCodigoVerif] = useState('');
+  const [fltNumeroVale, setFltNumeroVale] = useState('');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(15);
 
   // Visor modal simple para ampliar huella/firma en el reporte
   const [previewImagen, setPreviewImagen] = useState<{ titulo: string; src: string } | null>(null);
+  // Subida rápida 1-clic / arrastrar y soltar de huella/firma para Administrador
+  const [subiendoBiometriaKey, setSubiendoBiometriaKey] = useState<string | null>(null);
   // Modal completo de detalle de entrega desde el reporte
   const [detalleEntregaModal, setDetalleEntregaModal] = useState<ReporteDistintivoItem | null>(null);
+  const [editandoValeModal, setEditandoValeModal] = useState(false);
+  const [nuevoValeModal, setNuevoValeModal] = useState('');
+  const [guardandoValeModal, setGuardandoValeModal] = useState(false);
+  const [errorValeModal, setErrorValeModal] = useState<string | null>(null);
+  const [editandoPadronModal, setEditandoPadronModal] = useState(false);
+  const [nuevoPadronModal, setNuevoPadronModal] = useState('');
+  const [guardandoPadronModal, setGuardandoPadronModal] = useState(false);
+  const [errorPadronModal, setErrorPadronModal] = useState<string | null>(null);
+  // Regularizar entrega TITULAR -> TERCERO (Carta Poder) desde el detalle del reporte
+  const [regularizarTerceroOpen, setRegularizarTerceroOpen] = useState(false);
+  const [regTerDni, setRegTerDni] = useState('');
+  const [regTerNombre, setRegTerNombre] = useState('');
+  const [regTerParentesco, setRegTerParentesco] = useState('');
+  const [regTerCelular, setRegTerCelular] = useState('');
+  const [regTerObs, setRegTerObs] = useState('');
+  const [regTerCartaDoc, setRegTerCartaDoc] = useState<{ nombre: string; dataUri: string } | null>(null);
+  const [regTerDniColDoc, setRegTerDniColDoc] = useState<{ nombre: string; dataUri: string } | null>(null);
+  const [regTerDniTerDoc, setRegTerDniTerDoc] = useState<{ nombre: string; dataUri: string } | null>(null);
+  const [buscandoRegTerDni, setBuscandoRegTerDni] = useState(false);
+  const [guardandoRegTercero, setGuardandoRegTercero] = useState(false);
+  const [habilitandoRegTercero, setHabilitandoRegTercero] = useState(false);
+  const [cambiandoATitular, setCambiandoATitular] = useState(false);
+  const [errorRegTercero, setErrorRegTercero] = useState<string | null>(null);
+  const [usuarioActualId, setUsuarioActualId] = useState<string | null>(null);
+
+  // Gestión de tickets propios del usuario (asignación automática en entregas)
+  const [misTickets, setMisTickets] = useState<{
+    disponiblesCount: number;
+    bloqueadosCount?: number;
+    usadosCount: number;
+    siguienteTicket: { id: number; numeroTicket: string } | null;
+    lotes?: Array<{
+      loteUid: string;
+      loteTipo: 'RANGO' | 'INDIVIDUAL';
+      etiqueta: string;
+      total: number;
+      disponibles: number;
+      usados: number;
+      bloqueados: number;
+      puedeEliminar: boolean;
+      createdAt: string | null;
+    }>;
+    items: Array<{
+      id: number;
+      numeroTicket: string;
+      estado: 'DISPONIBLE' | 'BLOQUEADO' | 'USADO';
+      entregaId: number | null;
+      entregaCodigo: string | null;
+      colegiadoNombre: string | null;
+      colegiadoCip: string | null;
+      usadoAt: string | null;
+      createdAt: string | null;
+    }>;
+  } | null>(null);
+  const [cargandoMisTickets, setCargandoMisTickets] = useState(false);
+  const [modalMisTicketsOpen, setModalMisTicketsOpen] = useState(false);
+  const [tabModalTickets, setTabModalTickets] = useState<'MIS' | 'ADMIN'>('MIS');
+  const [adminTickets, setAdminTickets] = useState<
+    Array<{
+      id: number;
+      usuarioId: number;
+      usuarioUsername: string;
+      usuarioNombre: string;
+      numeroTicket: string;
+      estado: 'DISPONIBLE' | 'BLOQUEADO' | 'USADO';
+      entregaId: number | null;
+      entregaCodigo: string | null;
+      colegiadoNombre: string | null;
+      colegiadoCip: string | null;
+      usadoAt: string | null;
+      createdAt: string | null;
+    }>
+  >([]);
+  const [adminTicketsUsuarios, setAdminTicketsUsuarios] = useState<
+    Array<{ id: number; username: string; nombreCompleto: string }>
+  >([]);
+  const [adminFiltroUsuarioId, setAdminFiltroUsuarioId] = useState<string>('');
+  const [adminFiltroEstadoTickets, setAdminFiltroEstadoTickets] = useState<
+    'TODOS' | 'DISPONIBLE' | 'BLOQUEADO' | 'USADO'
+  >('TODOS');
+  const [cargandoAdminTickets, setCargandoAdminTickets] = useState(false);
+  const [modoRegistroTickets, setModoRegistroTickets] = useState<'RANGO' | 'INDIVIDUAL'>('RANGO');
+  const [ticketRangoDesde, setTicketRangoDesde] = useState('');
+  const [ticketRangoHasta, setTicketRangoHasta] = useState('');
+  const [ticketRangoPrefijo, setTicketRangoPrefijo] = useState('');
+  const [ticketsIndividualesTexto, setTicketsIndividualesTexto] = useState('');
+  const [guardandoTickets, setGuardandoTickets] = useState(false);
+  const [validandoTicketsRegistro, setValidandoTicketsRegistro] = useState(false);
+  const [validacionTicketsRegistro, setValidacionTicketsRegistro] = useState<{
+    disponible: boolean;
+    mensaje: string;
+  } | null>(null);
+  const [errorTicketsModal, setErrorTicketsModal] = useState<string | null>(null);
+  const [exitoTicketsModal, setExitoTicketsModal] = useState<string | null>(null);
+  const [filtroEstadoTickets, setFiltroEstadoTickets] = useState<'DISPONIBLE' | 'BLOQUEADO' | 'USADO' | 'TODOS'>('DISPONIBLE');
+  const [editandoTicketId, setEditandoTicketId] = useState<number | null>(null);
+  const [editandoTicketValor, setEditandoTicketValor] = useState('');
+  const [procesandoTicketId, setProcesandoTicketId] = useState<number | null>(null);
+  const [procesandoLoteUid, setProcesandoLoteUid] = useState<string | null>(null);
+  // Simulador biométrico exclusivo para entorno local de desarrollo (nunca visible en producción)
+  const [esEntornoLocal, setEsEntornoLocal] = useState(false);
   // Alerta centrada de stock insuficiente o menor al stock mínimo
   const [mostrarAlertaStock, setMostrarAlertaStock] = useState(false);
   // Popup automático con el detalle completo de validación y botón de WhatsApp + PDF
@@ -275,20 +359,7 @@ export default function DistintivoWorkspace({
           const parsed = JSON.parse(stored);
           const rolUp = String(parsed.rol || '').toUpperCase();
           setRolUsuario(rolUp);
-          if (
-            !defaultFechaAdminAplicadaRef.current &&
-            (rolUp === 'ADMINISTRADOR' || rolUp === 'SUPER_ADMINISTRADOR')
-          ) {
-            defaultFechaAdminAplicadaRef.current = true;
-            const hoyLima = new Intl.DateTimeFormat('en-CA', {
-              timeZone: 'America/Lima',
-              year: 'numeric',
-              month: '2-digit',
-              day: '2-digit',
-            }).format(new Date());
-            setFltFechaDesde((prev) => prev || hoyLima);
-            setFltFechaHasta((prev) => prev || hoyLima);
-          }
+          setUsuarioActualId(parsed.id !== undefined && parsed.id !== null ? String(parsed.id) : null);
           const locId = parsed.localId ? Number(parsed.localId) : null;
           setUsuarioLocalId(Number.isFinite(locId) && locId && locId > 0 ? locId : null);
           setUsuarioLocalNombre(parsed.localNombre ? String(parsed.localNombre) : null);
@@ -314,12 +385,20 @@ export default function DistintivoWorkspace({
   const localActual = catalogos?.locales?.find((l) => l.id === localId) || null;
   const huelleroActivoSede = localActual ? localActual.huelleroActivo !== false : true;
   const firmaActivaSede = localActual ? localActual.firmaActiva !== false : true;
+  const padronActivoSede = localActual ? Boolean(localActual.padronActivo) : false;
+  const ticketsAutoActivoSede = localActual ? Boolean(localActual.ticketsAutoActivo) : false;
+  const sinContactoColegiado = Boolean(
+    validacion?.elegible &&
+      (validacion.alertas?.some((a) => a.codigo === 'CONTACTO_INCOMPLETO') ||
+        (!String(validacion?.colegiado?.email || '').includes('@') &&
+          String(validacion?.colegiado?.celular || '').replace(/\D+/g, '').length < 6)),
+  );
 
   useEffect(() => {
     if (!usuarioLocalId || !catalogos?.locales?.length) return;
     const locUser = catalogos.locales.find((l) => l.id === usuarioLocalId);
     if (locUser) {
-      if (sedeFijaBloqueada || localId === 0) {
+      if (sedeFijaBloqueada) {
         setLocalId(locUser.id);
         setAlmacenId(locUser.almacenId || 0);
       }
@@ -327,7 +406,7 @@ export default function DistintivoWorkspace({
         setFltLocalId(String(locUser.id));
       }
     }
-  }, [usuarioLocalId, sedeFijaBloqueada, catalogos?.locales, localId, fltLocalId]);
+  }, [usuarioLocalId, sedeFijaBloqueada, catalogos?.locales, fltLocalId]);
 
   useEffect(() => {
     const firmaId = firmaRemota?.firmaRemotaId;
@@ -460,6 +539,537 @@ export default function DistintivoWorkspace({
     docsRemotosTercero?.dniTercero,
   ]);
 
+  const cargarMisTickets = async () => {
+    setCargandoMisTickets(true);
+    try {
+      const res = await api.get('/distintivo/mis-tickets');
+      setMisTickets(res.data?.data || null);
+    } catch {
+      // Silencioso si no hay sesión o red temporal
+    } finally {
+      setCargandoMisTickets(false);
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const host = window.location.hostname;
+    const esLocal =
+      process.env.NODE_ENV !== 'production' &&
+      (host === 'localhost' || host === '127.0.0.1' || /^192\.168\./.test(host));
+    setEsEntornoLocal(esLocal);
+  }, []);
+
+  const handleSimularHuellaLocal = () => {
+    if (!esEntornoLocal || typeof document === 'undefined') return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 180;
+    canvas.height = 220;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 2;
+    for (let r = 10; r <= 75; r += 7) {
+      ctx.beginPath();
+      ctx.ellipse(90, 112, r * 0.78, r * 1.12, 0, 0.15, Math.PI * 1.85);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#64748B';
+    ctx.font = '10px monospace';
+    ctx.fillText('SIM-LOCAL', 62, 210);
+    const pngBase64 = canvas.toDataURL('image/png');
+    setHuella({
+      pngBase64,
+      pngDataUrl: pngBase64,
+      templateBase64: '',
+      calidad: 92,
+      nfiq: 1,
+      dispositivo: 'Simulador Local (Solo Pruebas)',
+      serialNumber: 'SIM-LOCAL',
+      urlUsada: 'local-simulator',
+    });
+    setErrorFlujo(null);
+    setExitoFlujo('✓ Huella digital simulada generada (solo entorno local).');
+  };
+
+  const handleSimularFirmaLocal = () => {
+    if (!esEntornoLocal || typeof document === 'undefined') return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 110;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(32, 72);
+    ctx.bezierCurveTo(60, 22, 92, 92, 128, 46);
+    ctx.bezierCurveTo(155, 16, 178, 86, 216, 48);
+    ctx.bezierCurveTo(242, 26, 265, 76, 290, 56);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(38, 84);
+    ctx.lineTo(282, 80);
+    ctx.stroke();
+    const dataUrl = canvas.toDataURL('image/png');
+    setModoFirma('DIGITAL');
+    setFirmaRemota(null);
+    setQrFirmaDataUrl(null);
+    setFirmaBase64(dataUrl);
+    setErrorFlujo(null);
+    setExitoFlujo('✓ Firma digital simulada generada (solo entorno local).');
+  };
+
+  useEffect(() => {
+    if (rolUsuario === 'DIRECTORIO') return;
+    void cargarMisTickets();
+  }, [rolUsuario]);
+
+  useEffect(() => {
+    if (!modalMisTicketsOpen || tabModalTickets !== 'MIS') return;
+    if (modoRegistroTickets === 'RANGO') {
+      if (!ticketRangoDesde.trim() || !ticketRangoHasta.trim()) {
+        setValidacionTicketsRegistro(null);
+        return;
+      }
+    } else {
+      const lista = ticketsIndividualesTexto
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (lista.length === 0) {
+        setValidacionTicketsRegistro(null);
+        return;
+      }
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setValidandoTicketsRegistro(true);
+      try {
+        const payload =
+          modoRegistroTickets === 'RANGO'
+            ? {
+                modo: 'RANGO' as const,
+                desde: ticketRangoDesde.trim(),
+                hasta: ticketRangoHasta.trim(),
+                ...(ticketRangoPrefijo.trim() ? { prefijo: ticketRangoPrefijo.trim() } : {}),
+              }
+            : {
+                modo: 'INDIVIDUAL' as const,
+                numeros: ticketsIndividualesTexto
+                  .split(/[\s,;]+/)
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              };
+        const res = await api.post('/distintivo/mis-tickets/validar', payload);
+        if (cancelled) return;
+        const data = res.data?.data;
+        if (data) {
+          setValidacionTicketsRegistro({
+            disponible: Boolean(data.disponible),
+            mensaje: String(data.mensaje || ''),
+          });
+        }
+      } catch {
+        if (!cancelled) setValidacionTicketsRegistro(null);
+      } finally {
+        if (!cancelled) setValidandoTicketsRegistro(false);
+      }
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [
+    modalMisTicketsOpen,
+    tabModalTickets,
+    modoRegistroTickets,
+    ticketRangoDesde,
+    ticketRangoHasta,
+    ticketRangoPrefijo,
+    ticketsIndividualesTexto,
+  ]);
+
+  const handleRegistrarMisTickets = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorTicketsModal(null);
+    setExitoTicketsModal(null);
+
+    if (modoRegistroTickets === 'RANGO') {
+      if (!ticketRangoDesde.trim() || !ticketRangoHasta.trim()) {
+        setErrorTicketsModal('Debe ingresar el número inicial (Desde) y final (Hasta).');
+        return;
+      }
+    } else {
+      const lista = ticketsIndividualesTexto
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (lista.length === 0) {
+        setErrorTicketsModal('Ingrese al menos un número de ticket individual.');
+        return;
+      }
+    }
+
+    setGuardandoTickets(true);
+    try {
+      const payload =
+        modoRegistroTickets === 'RANGO'
+          ? {
+              modo: 'RANGO' as const,
+              desde: ticketRangoDesde.trim(),
+              hasta: ticketRangoHasta.trim(),
+              ...(ticketRangoPrefijo.trim() ? { prefijo: ticketRangoPrefijo.trim() } : {}),
+            }
+          : {
+              modo: 'INDIVIDUAL' as const,
+              numeros: ticketsIndividualesTexto
+                .split(/[\s,;]+/)
+                .map((s) => s.trim())
+                .filter(Boolean),
+            };
+      const res = await api.post('/distintivo/mis-tickets', payload);
+      const data = res.data?.data;
+      await cargarMisTickets();
+      setExitoTicketsModal(`✓ Se registraron ${data?.registrados ?? 0} ticket(s) correctamente.`);
+      setTicketRangoDesde('');
+      setTicketRangoHasta('');
+      setTicketsIndividualesTexto('');
+    } catch (err: any) {
+      const msg = err?.response?.data?.message;
+      setErrorTicketsModal(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudieron registrar los tickets.');
+    } finally {
+      setGuardandoTickets(false);
+    }
+  };
+
+  const handleGuardarEdicionTicket = async (ticketId: number) => {
+    const limpio = editandoTicketValor.trim();
+    if (!limpio) {
+      setErrorTicketsModal('El número de ticket no puede estar vacío.');
+      return;
+    }
+    setProcesandoTicketId(ticketId);
+    setErrorTicketsModal(null);
+    setExitoTicketsModal(null);
+    try {
+      await api.patch(`/distintivo/mis-tickets/${ticketId}`, { numeroTicket: limpio });
+      await cargarMisTickets();
+      setEditandoTicketId(null);
+      setEditandoTicketValor('');
+      setExitoTicketsModal('✓ Ticket actualizado correctamente.');
+    } catch (err: any) {
+      const msg = err?.response?.data?.message;
+      setErrorTicketsModal(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo actualizar el ticket.');
+    } finally {
+      setProcesandoTicketId(null);
+    }
+  };
+
+  const cargarAdminTickets = async (usuarioIdOverride?: string, estadoOverride?: 'TODOS' | 'DISPONIBLE' | 'BLOQUEADO' | 'USADO') => {
+    if (!esAdminMultiSede) return;
+    setCargandoAdminTickets(true);
+    try {
+      const uidParam = usuarioIdOverride !== undefined ? usuarioIdOverride : adminFiltroUsuarioId;
+      const estParam = estadoOverride !== undefined ? estadoOverride : adminFiltroEstadoTickets;
+      const params: Record<string, string> = { estado: estParam };
+      if (uidParam) params.usuarioId = uidParam;
+      const res = await api.get('/distintivo/admin/tickets', { params });
+      const data = res.data?.data;
+      setAdminTickets(data?.items || []);
+      if (Array.isArray(data?.usuarios)) {
+        setAdminTicketsUsuarios(data.usuarios);
+      }
+    } catch (err: any) {
+      const msg = err?.response?.data?.message;
+      setErrorTicketsModal(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo cargar la lista administrativa de tickets.');
+    } finally {
+      setCargandoAdminTickets(false);
+    }
+  };
+
+  const handleAdminGuardarEdicionTicket = async (ticketId: number) => {
+    const limpio = editandoTicketValor.trim();
+    if (!limpio) {
+      setErrorTicketsModal('El número de ticket no puede estar vacío.');
+      return;
+    }
+    setProcesandoTicketId(ticketId);
+    setErrorTicketsModal(null);
+    setExitoTicketsModal(null);
+    try {
+      await api.patch(`/distintivo/admin/tickets/${ticketId}`, { numeroTicket: limpio });
+      await Promise.all([cargarAdminTickets(), cargarMisTickets()]);
+      setEditandoTicketId(null);
+      setEditandoTicketValor('');
+      setExitoTicketsModal('✓ Ticket editado por Administrador correctamente.');
+    } catch (err: any) {
+      const msg = err?.response?.data?.message;
+      setErrorTicketsModal(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo editar el ticket.');
+    } finally {
+      setProcesandoTicketId(null);
+    }
+  };
+
+  const handleAdminCambiarEstadoTicket = async (
+    ticketId: number,
+    nuevoEstado: 'DISPONIBLE' | 'BLOQUEADO',
+    numeroTicket: string,
+  ) => {
+    setProcesandoTicketId(ticketId);
+    setErrorTicketsModal(null);
+    setExitoTicketsModal(null);
+    try {
+      await api.patch(`/distintivo/admin/tickets/${ticketId}/estado`, { estado: nuevoEstado });
+      await Promise.all([cargarAdminTickets(), cargarMisTickets()]);
+      setExitoTicketsModal(
+        nuevoEstado === 'BLOQUEADO'
+          ? `✓ Ticket #${numeroTicket} bloqueado.`
+          : `✓ Ticket #${numeroTicket} desbloqueado (disponible).`,
+      );
+    } catch (err: any) {
+      const msg = err?.response?.data?.message;
+      setErrorTicketsModal(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo cambiar el estado del ticket.');
+    } finally {
+      setProcesandoTicketId(null);
+    }
+  };
+
+  const handleEliminarTicket = async (ticketId: number, numeroTicket: string) => {
+    setProcesandoTicketId(ticketId);
+    setErrorTicketsModal(null);
+    setExitoTicketsModal(null);
+    try {
+      await api.delete(`/distintivo/mis-tickets/${ticketId}`);
+      await cargarMisTickets();
+      setExitoTicketsModal(`✓ Ticket #${numeroTicket} eliminado.`);
+    } catch (err: any) {
+      const msg = err?.response?.data?.message;
+      setErrorTicketsModal(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo eliminar el ticket.');
+    } finally {
+      setProcesandoTicketId(null);
+    }
+  };
+
+  const handleBuscarDniRegTercero = async (dniVal: string) => {
+    const clean = dniVal.replace(/\D+/g, '').trim();
+    if (!/^\d{8}$/.test(clean)) return;
+    setBuscandoRegTerDni(true);
+    try {
+      const res = await api.get(`/distintivo/tercero/buscar-dni/${clean}`);
+      const d = res.data?.data;
+      if (d?.nombreCompleto) setRegTerNombre(String(d.nombreCompleto));
+      if (d?.celular && !regTerCelular) setRegTerCelular(String(d.celular));
+      if (d?.parentescoSugerido && !regTerParentesco) setRegTerParentesco(String(d.parentescoSugerido));
+    } catch {
+      // Silencioso; puede escribirse manualmente
+    } finally {
+      setBuscandoRegTerDni(false);
+    }
+  };
+
+  const handleLeerArchivoRegTercero = (
+    file: File | undefined,
+    setter: (v: { nombre: string; dataUri: string } | null) => void,
+  ) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setter({ nombre: file.name, dataUri: reader.result });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleToggleHabilitarRegTercero = async (entregaId: number, habilitado: boolean) => {
+    setHabilitandoRegTercero(true);
+    setErrorRegTercero(null);
+    try {
+      await api.patch(`/distintivo/entregas/${entregaId}/habilitar-regularizacion-tercero`, {
+        habilitado,
+      });
+      setDetalleEntregaModal((prev) =>
+        prev && prev.id === entregaId
+          ? { ...prev, regularizacionTerceroHabilitada: habilitado }
+          : prev,
+      );
+      setExitoFlujo(
+        habilitado
+          ? '✓ Se activó la regularización a Tercero para el usuario que registró esta entrega.'
+          : '✓ Se desactivó la regularización a Tercero para esta entrega.',
+      );
+      void cargarReporte();
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || err?.response?.data?.message;
+      setErrorRegTercero(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo cambiar el estado de habilitación.');
+    } finally {
+      setHabilitandoRegTercero(false);
+    }
+  };
+
+  const handleRegularizarEntregaTercero = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detalleEntregaModal) return;
+    setErrorRegTercero(null);
+    if (!regTerCartaDoc || !regTerDniColDoc || !regTerDniTerDoc) {
+      setErrorRegTercero('Debe adjuntar Carta Poder, copia DNI del colegiado y copia DNI de quien recoge.');
+      return;
+    }
+
+    setGuardandoRegTercero(true);
+    try {
+      await api.patch(`/distintivo/entregas/${detalleEntregaModal.id}/regularizar-tercero`, {
+        cartaPoderBase64: regTerCartaDoc.dataUri,
+        cartaPoderNombre: regTerCartaDoc.nombre,
+        dniColegiadoBase64: regTerDniColDoc.dataUri,
+        dniColegiadoNombre: regTerDniColDoc.nombre,
+        dniTerceroBase64: regTerDniTerDoc.dataUri,
+        dniTerceroNombre: regTerDniTerDoc.nombre,
+      });
+      setRegularizarTerceroOpen(false);
+      setDetalleEntregaModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              tipoEntrega: 'TERCERO',
+              regularizacionTerceroHabilitada: false,
+              tieneCartaPoder: true,
+              cartaPoderNombre: regTerCartaDoc.nombre,
+              tieneDniColegiado: true,
+              dniColegiadoNombre: regTerDniColDoc.nombre,
+              tieneDniTercero: true,
+              dniTerceroNombre: regTerDniTerDoc.nombre,
+            }
+          : null,
+      );
+      setExitoFlujo(
+        `✓ Entrega ${detalleEntregaModal.codigo} regularizada con los documentos de Carta Poder.`,
+      );
+      void cargarReporte();
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || err?.response?.data?.message;
+      setErrorRegTercero(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo regularizar la entrega.');
+    } finally {
+      setGuardandoRegTercero(false);
+    }
+  };
+
+  useEffect(() => {
+    setRegularizarTerceroOpen(false);
+    setErrorRegTercero(null);
+    setEditandoValeModal(false);
+    setNuevoValeModal(detalleEntregaModal?.numeroVale || '');
+    setErrorValeModal(null);
+    setEditandoPadronModal(false);
+    setNuevoPadronModal(detalleEntregaModal?.numeroPadron || '');
+    setErrorPadronModal(null);
+    setRegTerDni('');
+    setRegTerNombre('');
+    setRegTerParentesco('');
+    setRegTerCelular('');
+    setRegTerObs('');
+    setRegTerCartaDoc(null);
+    setRegTerDniColDoc(null);
+    setRegTerDniTerDoc(null);
+  }, [detalleEntregaModal?.id]);
+
+  const handleGuardarValeModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detalleEntregaModal) return;
+    const valor = nuevoValeModal.trim();
+    if (!valor) {
+      setErrorValeModal('Ingrese un número de ticket/vale.');
+      return;
+    }
+    setGuardandoValeModal(true);
+    setErrorValeModal(null);
+    try {
+      await api.patch(`/distintivo/entregas/${detalleEntregaModal.id}/numero-vale`, {
+        numeroVale: valor,
+      });
+      setDetalleEntregaModal((prev) => (prev ? { ...prev, numeroVale: valor } : prev));
+      setEditandoValeModal(false);
+      setExitoFlujo(`✓ Ticket/Vale de la entrega ${detalleEntregaModal.codigo} actualizado a #${valor}.`);
+      void cargarReporte();
+      void cargarMisTickets();
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || err?.response?.data?.message;
+      setErrorValeModal(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo actualizar el ticket/vale.');
+    } finally {
+      setGuardandoValeModal(false);
+    }
+  };
+
+  const handleGuardarPadronModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detalleEntregaModal) return;
+    const valor = nuevoPadronModal.trim();
+    if (!valor) {
+      setErrorPadronModal('Ingrese un número de padrón.');
+      return;
+    }
+    setGuardandoPadronModal(true);
+    setErrorPadronModal(null);
+    try {
+      await api.patch(`/distintivo/entregas/${detalleEntregaModal.id}/numero-padron`, {
+        numeroPadron: valor,
+      });
+      setDetalleEntregaModal((prev) => (prev ? { ...prev, numeroPadron: valor } : prev));
+      setEditandoPadronModal(false);
+      setExitoFlujo(`✓ N° de Padrón de la entrega ${detalleEntregaModal.codigo} actualizado a #${valor}.`);
+      void cargarReporte();
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || err?.response?.data?.message;
+      setErrorPadronModal(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo actualizar el número de padrón.');
+    } finally {
+      setGuardandoPadronModal(false);
+    }
+  };
+
+  const handleCambiarATitular = async () => {
+    if (!detalleEntregaModal) return;
+    setCambiandoATitular(true);
+    setErrorRegTercero(null);
+    try {
+      await api.patch(`/distintivo/entregas/${detalleEntregaModal.id}/cambiar-a-titular`);
+      setDetalleEntregaModal((prev) =>
+        prev ? { ...prev, tipoEntrega: 'TITULAR' } : null,
+      );
+      setExitoFlujo(`✓ Entrega ${detalleEntregaModal.codigo} actualizada a TITULAR.`);
+      void cargarReporte();
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || err?.response?.data?.message;
+      setErrorRegTercero(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo cambiar a Titular.');
+    } finally {
+      setCambiandoATitular(false);
+    }
+  };
+
+  const handleEliminarLoteTickets = async (loteUid: string, etiqueta: string) => {
+    setProcesandoLoteUid(loteUid);
+    setErrorTicketsModal(null);
+    setExitoTicketsModal(null);
+    try {
+      await api.delete(`/distintivo/mis-tickets/lote/${encodeURIComponent(loteUid)}`);
+      await cargarMisTickets();
+      setExitoTicketsModal(`✓ Rango/Ticket ${etiqueta} eliminado correctamente.`);
+    } catch (err: any) {
+      const msg = err?.response?.data?.message;
+      setErrorTicketsModal(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo eliminar el rango.');
+    } finally {
+      setProcesandoLoteUid(null);
+    }
+  };
+
   useEffect(() => {
     if (rolUsuario === 'DIRECTORIO') return;
     let mounted = true;
@@ -480,15 +1090,12 @@ export default function DistintivoWorkspace({
           : undefined;
         const localDefault =
           localUsuario || localesAct.find((l) => Boolean(l.almacenId)) || localesAct[0];
-        if (localDefault) {
-          setLocalId((prev) => (sedeFijaBloqueada && localUsuario ? localUsuario.id : prev || localDefault.id));
-          setAlmacenId((prev) =>
-            sedeFijaBloqueada && localUsuario
-              ? localUsuario.almacenId || 0
-              : prev || localDefault.almacenId || cat?.almacenes?.[0]?.id || 0,
-          );
-        } else if (cat?.almacenes?.[0]) {
-          setAlmacenId((prev) => prev || cat.almacenes[0].id);
+        if (sedeFijaBloqueada && localUsuario) {
+          setLocalId(localUsuario.id);
+          setAlmacenId(localUsuario.almacenId || 0);
+        } else if (!esAdminMultiSede && localDefault) {
+          setLocalId((prev) => prev || localDefault.id);
+          setAlmacenId((prev) => prev || localDefault.almacenId || cat?.almacenes?.[0]?.id || 0);
         }
         if (cat?.combos && cat.combos.length > 0) {
           setModoEntrega((prev) => (prev === 'productos' ? 'combo' : prev));
@@ -509,128 +1116,30 @@ export default function DistintivoWorkspace({
     };
   }, [rolUsuario, usuarioLocalId, sedeFijaBloqueada]);
 
-  // Cargar cola offline y borrador guardado localmente (por partes) al iniciar
+  // Monitorear conectividad del navegador (sin almacenamiento ni sincronización offline)
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    setEnLinea(navigator.onLine);
-    const onOnline = () => setEnLinea(true);
-    const onOffline = () => setEnLinea(false);
+    const onlineInicial = navigator.onLine;
+    setEnLinea(onlineInicial);
+    if (!onlineInicial) {
+      setMostrarModalSinConexion(true);
+    }
+    const onOnline = () => {
+      setEnLinea(true);
+      setMostrarModalSinConexion(false);
+    };
+    const onOffline = () => {
+      setEnLinea(false);
+      setMostrarModalSinConexion(true);
+    };
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
-
-    void listarColaOffline().then((items) => setColaOffline(items));
-    void obtenerBorradorLocal().then((b) => {
-      if (!b || !b.validacion) return;
-      setTermino(b.termino || '');
-      setValidacion(b.validacion);
-      setWaCelularCustom(b.waCelularCustom || '');
-      setTipoEntrega(b.tipoEntrega || 'TITULAR');
-      setTerceroDni(b.terceroDni || '');
-      setTerceroNombre(b.terceroNombre || '');
-      setTerceroCelular(b.terceroCelular || '');
-      setTerceroParentesco(b.terceroParentesco || '');
-      setAutorizacionTercero(b.autorizacionTercero || null);
-      setOtpVerificado(Boolean(b.otpVerificado));
-      setDocsRemotosTercero(b.docsRemotosTercero || null);
-      setHuella(b.huella || null);
-      setModoFirma(b.modoFirma || 'DIGITAL');
-      setFirmaBase64(b.firmaBase64 || null);
-      setFirmaRemota(b.firmaRemota || null);
-      setHistorialFirmasRecibidas(b.historialFirmasRecibidas || []);
-      setCartaPoderDoc(b.cartaPoderDoc || null);
-      setDniColegiadoDoc(b.dniColegiadoDoc || null);
-      setDniTerceroDoc(b.dniTerceroDoc || null);
-      setModoEntrega(b.modoEntrega || 'combo');
-      if (b.comboSeleccionadoId) setComboSeleccionadoId(b.comboSeleccionadoId);
-      setComboCantidad(b.comboCantidad || 1);
-      setComboCodigosRef(b.comboCodigosRef || {});
-      setProductosSeleccionados(b.productosSeleccionados || []);
-      if (typeof b.almacenId === 'number') setAlmacenId(b.almacenId);
-      if (typeof b.localId === 'number') setLocalId(b.localId);
-      setDescontarStock(Boolean(b.descontarStock));
-      setNumeroVale(b.numeroVale || '');
-      setNumeroPadron(b.numeroPadron || '');
-      setObservaciones(b.observaciones || '');
-      setBorradorRestaurado(true);
-    });
 
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
   }, []);
-
-  // Auto-guardar por partes en IndexedDB cada vez que avanza cualquier paso de la entrega
-  useEffect(() => {
-    if (!validacion || !validacion.elegible) return;
-    const timer = setTimeout(() => {
-      void guardarBorradorLocal({
-        updatedAt: new Date().toISOString(),
-        termino,
-        validacion,
-        waCelularCustom,
-        tipoEntrega,
-        terceroDni,
-        terceroNombre,
-        terceroCelular,
-        terceroParentesco,
-        autorizacionTercero,
-        otpVerificado,
-        docsRemotosTercero,
-        huella,
-        modoFirma,
-        firmaBase64,
-        firmaRemota,
-        historialFirmasRecibidas,
-        cartaPoderDoc,
-        dniColegiadoDoc,
-        dniTerceroDoc,
-        modoEntrega,
-        comboSeleccionadoId,
-        comboCantidad,
-        comboCodigosRef,
-        productosSeleccionados,
-        almacenId,
-        localId,
-        descontarStock,
-        numeroVale,
-        numeroPadron,
-        observaciones,
-      });
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [
-    validacion,
-    termino,
-    waCelularCustom,
-    tipoEntrega,
-    terceroDni,
-    terceroNombre,
-    terceroCelular,
-    terceroParentesco,
-    autorizacionTercero,
-    otpVerificado,
-    docsRemotosTercero,
-    huella,
-    modoFirma,
-    firmaBase64,
-    firmaRemota,
-    historialFirmasRecibidas,
-    cartaPoderDoc,
-    dniColegiadoDoc,
-    dniTerceroDoc,
-    modoEntrega,
-    comboSeleccionadoId,
-    comboCantidad,
-    comboCodigosRef,
-    productosSeleccionados,
-    almacenId,
-    localId,
-    descontarStock,
-    numeroVale,
-    numeroPadron,
-    observaciones,
-  ]);
 
   const reiniciarFlujo = () => {
     setValidacion(null);
@@ -668,10 +1177,8 @@ export default function DistintivoWorkspace({
     setObservaciones('');
     setErrorFlujo(null);
     setExitoFlujo(null);
-    setBorradorRestaurado(false);
     setMostrarExcepcionAdmin(false);
     setMotivoExcepcionAdmin('');
-    void limpiarBorradorLocal();
     setMostrarPopupValidacion(false);
     setMostrarAlertaEspecial(false);
     setMostrarAlertaStock(false);
@@ -1110,6 +1617,138 @@ export default function DistintivoWorkspace({
     }
   };
 
+  const abrirModalEliminarDocsTercero = () => {
+    setTextoConfirmarEliminarDocs('');
+    setMostrarModalEliminarDocsTercero(true);
+  };
+
+  const handleEliminarTodosDocsTercero = async () => {
+    if (textoConfirmarEliminarDocs.trim().toLowerCase() !== 'eliminar') return;
+    setEliminandoDocsTercero(true);
+    setErrorFlujo(null);
+    try {
+      const autId =
+        autorizacionTercero?.autorizacionId ??
+        validacion?.autorizacionTerceroPrevia?.autorizacionId;
+      if (autId) {
+        await api.delete(`/distintivo/tercero/${autId}/documentos`);
+      }
+      setAutorizacionTercero(null);
+      setDocsRemotosTercero(null);
+      setCartaPoderDoc(null);
+      setDniColegiadoDoc(null);
+      setDniTerceroDoc(null);
+      setEnlaceInstantaneoTercero(null);
+      setTerceroDni('');
+      setTerceroNombre('');
+      setTerceroParentesco('');
+      setTerceroCelular('');
+      setCodigoOtpTercero('');
+      setOtpVerificado(false);
+      setValidacion((prev) =>
+        prev ? { ...prev, autorizacionTerceroPrevia: null } : prev,
+      );
+      setTipoEntrega('TITULAR');
+      setMostrarModalEliminarDocsTercero(false);
+      setTextoConfirmarEliminarDocs('');
+      setExitoFlujo(
+        '✓ Documentos de tercero eliminados correctamente. Puede registrar la entrega directa al colegiado titular.',
+      );
+    } catch (err: any) {
+      setErrorFlujo(
+        err.response?.data?.message ||
+          err.friendlyMessage ||
+          'No se pudieron eliminar los documentos de tercero.',
+      );
+    } finally {
+      setEliminandoDocsTercero(false);
+    }
+  };
+
+  const convertirArchivoAPngDataUri = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      if (!file.type.startsWith('image/')) {
+        reject(new Error('Solo se permiten archivos de imagen (PNG, JPG o WEBP).'));
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        reject(new Error('La imagen no debe superar los 5 MB.'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxSide = 450;
+          let w = img.width || 300;
+          let h = img.height || 300;
+          if (w > maxSide || h > maxSide) {
+            const ratio = Math.min(maxSide / w, maxSide / h);
+            w = Math.max(1, Math.round(w * ratio));
+            h = Math.max(1, Math.round(h * ratio));
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('No se pudo procesar la imagen seleccionada.'));
+            return;
+          }
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/png'));
+        };
+        img.onerror = () => reject(new Error('No se pudo leer la imagen seleccionada.'));
+        img.src = String(reader.result || '');
+      };
+      reader.onerror = () => reject(new Error('Error al leer el archivo de imagen.'));
+      reader.readAsDataURL(file);
+    });
+
+  const subirBiometriaRapida = async (
+    entregaId: number,
+    tipo: 'huella' | 'firma',
+    file: File | null,
+  ) => {
+    if (!file || !esAdminMultiSede) return;
+    const key = `${entregaId}-${tipo}`;
+    setSubiendoBiometriaKey(key);
+    setErrorReporte(null);
+    try {
+      const dataUri = await convertirArchivoAPngDataUri(file);
+      const cleanBase64 = dataUri.replace(/^data:image\/png;base64,/, '');
+      await api.patch(`/distintivo/entregas/${entregaId}/biometria`, {
+        ...(tipo === 'huella' ? { huellaPngBase64: dataUri } : { firmaBase64: dataUri }),
+      });
+      setReporte((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: prev.items.map((it) =>
+                it.id === entregaId
+                  ? {
+                      ...it,
+                      ...(tipo === 'huella'
+                        ? { huellaRegistrada: true, huellaPngBase64: cleanBase64 }
+                        : { firmaRegistrada: true, firmaBase64: cleanBase64 }),
+                    }
+                  : it,
+              ),
+            }
+          : prev,
+      );
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || err?.message;
+      setErrorReporte(
+        Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo actualizar la huella o firma.',
+      );
+    } finally {
+      setSubiendoBiometriaKey((curr) => (curr === key ? null : curr));
+    }
+  };
+
   const handleVerDocumentoTerceroInterno = async (
     entregaId: number,
     tipo: 'carta-poder' | 'dni-colegiado' | 'dni-tercero',
@@ -1198,7 +1837,10 @@ export default function DistintivoWorkspace({
     setValidandoPadron(true);
     try {
       const res = await api.get('/distintivo/entregas/validar-padron', {
-        params: { numeroPadron: val },
+        params: {
+          numeroPadron: val,
+          ...(localId ? { localId } : {}),
+        },
       });
       const data = res.data?.data;
       if (data && data.disponible === false) {
@@ -1242,11 +1884,16 @@ export default function DistintivoWorkspace({
     const tieneDniColegiadoOk = Boolean(dniColegiadoDoc || docsRemotosTercero?.dniColegiado);
     const tieneDniTerceroOk = Boolean(dniTerceroDoc || docsRemotosTercero?.dniTercero);
 
+    if (esAdminMultiSede && !localId) {
+      setErrorFlujo('Primero debe indicar desde qué sede / almacén realizará la entrega.');
+      return;
+    }
+
     const esVitalicioEntrega = String(validacion?.colegiado?.tipoAsociado || '')
       .toUpperCase()
       .includes('VITALIC');
 
-    if (tipoEntrega === 'TITULAR' && huelleroActivoSede && !esVitalicioEntrega && !huella) {
+    if (tipoEntrega === 'TITULAR' && huelleroActivoSede && !huella) {
       setErrorFlujo('Paso en secuencia: debe capturar primero la huella digital con el lector SecuGen.');
       return;
     }
@@ -1289,22 +1936,44 @@ export default function DistintivoWorkspace({
         return;
       }
     }
-    const valeLimpio = numeroVale.trim();
-    if (!valeLimpio) {
-      setValeError('El N° de Vale es obligatorio para registrar la entrega.');
-      setErrorFlujo('Debe ingresar el N° de Vale (Ticket) antes de registrar la entrega.');
-      return;
-    }
-    const valeOk = await validarNumeroVale(valeLimpio);
-    if (!valeOk) {
-      setErrorFlujo('El N° de Vale ingresado ya existe o no es válido. Ingrese uno diferente.');
-      return;
+    let valeManualLimpio = '';
+    if (ticketsAutoActivoSede) {
+      const siguienteTicketAuto = misTickets?.siguienteTicket || null;
+      if (!siguienteTicketAuto) {
+        setValeError('No tiene tickets disponibles asignados a su usuario.');
+        setErrorFlujo('No tiene tickets disponibles. Registre nuevos tickets antes de guardar la entrega.');
+        setModalMisTicketsOpen(true);
+        return;
+      }
+    } else {
+      valeManualLimpio = numeroVale.trim();
+      if (!valeManualLimpio) {
+        setValeError('El N° de Vale es obligatorio para registrar la entrega.');
+        setErrorFlujo('Debe ingresar el N° de Vale (Ticket) antes de registrar la entrega.');
+        return;
+      }
+      const valeOk = await validarNumeroVale(valeManualLimpio);
+      if (!valeOk) {
+        setErrorFlujo('El N° de Vale ingresado ya existe o no es válido. Ingrese uno diferente.');
+        return;
+      }
     }
 
+    if (sinContactoColegiado && observaciones.trim().length < 5) {
+      setErrorFlujo(
+        'El colegiado no registra correo electrónico ni teléfono. Debe escribir una observación obligatoria (mínimo 5 caracteres) para poder guardar.',
+      );
+      return;
+    }
     const padronLimpio = numeroPadron.trim();
-    if (esVitalicioEntrega) {
+    const requierePadronEntrega = esVitalicioEntrega || padronActivoSede;
+    if (requierePadronEntrega) {
       if (!padronLimpio) {
-        setPadronError('El N° de Padrón es obligatorio para Vitalicios.');
+        setPadronError(
+          esVitalicioEntrega
+            ? 'El N° de Padrón es obligatorio para Vitalicios.'
+            : 'El N° de Padrón es obligatorio para esta sede.',
+        );
         setErrorFlujo('Debe ingresar el N° de Padrón antes de registrar la entrega.');
         return;
       }
@@ -1316,8 +1985,8 @@ export default function DistintivoWorkspace({
     }
 
     const payloadBase = {
-      numeroVale: valeLimpio,
-      ...(esVitalicioEntrega && padronLimpio ? { numeroPadron: padronLimpio } : {}),
+      ...(!ticketsAutoActivoSede && valeManualLimpio ? { numeroVale: valeManualLimpio } : {}),
+      ...(requierePadronEntrega && padronLimpio ? { numeroPadron: padronLimpio } : {}),
       validacionId: validacion.validacionId,
       tipoEntrega,
       ...(tipoEntrega === 'TERCERO'
@@ -1403,6 +2072,7 @@ export default function DistintivoWorkspace({
       const det: EntregaDistintivoDetalle = res.data?.data;
       reiniciarFlujo();
       setTermino('');
+      void cargarMisTickets();
       setExitoFlujo(
         `✓ Entrega ${det.codigo}${det.numeroVale ? ` (Vale #${det.numeroVale})` : ''} de ${det.nombreCompleto} guardada correctamente${
           modoEntrega === 'combo' && comboSeleccionado
@@ -1420,25 +2090,10 @@ export default function DistintivoWorkspace({
         .catch(() => {});
     } catch (err: any) {
       if (esErrorDeRedOServidorCaido(err)) {
-        const resumenProd =
-          modoEntrega === 'combo' && comboSeleccionado
-            ? `${comboSeleccionado.nombre} × ${comboCantidad}`
-            : `${productosSeleccionados.length} producto(s)`;
-        const encolado = await encolarEntregaOffline({
-          cip: validacion.colegiado.cip,
-          dni: validacion.colegiado.dni,
-          nombreCompleto: validacion.colegiado.nombreCompleto,
-          numeroVale: valeLimpio,
-          numeroPadron: esVitalicioEntrega ? padronLimpio : null,
-          tipoEntrega,
-          resumenProducto: resumenProd,
-          payload,
-        });
-        setColaOffline((prev) => [...prev, encolado]);
-        reiniciarFlujo();
-        setTermino('');
-        setExitoFlujo(
-          `Sin conexión al servidor: entrega de ${encolado.nombreCompleto} (Vale #${encolado.numeroVale}) guardada localmente en Cola Offline. Podrá regularizarla cuando vuelva el internet o en la noche.`,
+        setEnLinea(false);
+        setMostrarModalSinConexion(true);
+        setErrorFlujo(
+          'No tiene conexión a internet. Necesita conexión a internet para registrar la entrega.',
         );
         if (typeof window !== 'undefined') {
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1449,64 +2104,6 @@ export default function DistintivoWorkspace({
       }
     } finally {
       setRegistrandoEntrega(false);
-    }
-  };
-
-  const handleSincronizarColaOffline = async (soloItemId?: string) => {
-    if (sincronizandoOffline) return;
-    const pendientes = await listarColaOffline();
-    const objetivos = soloItemId
-      ? pendientes.filter((it) => it.id === soloItemId)
-      : pendientes;
-    if (objetivos.length === 0) return;
-
-    setSincronizandoOffline(true);
-    setErrorFlujo(null);
-    let okCount = 0;
-    let failCount = 0;
-
-    for (const item of objetivos) {
-      try {
-        await api.post('/distintivo/entregas', item.payload);
-        await eliminarItemColaOffline(item.id);
-        okCount++;
-      } catch (err: any) {
-        failCount++;
-        const msgRaw = err?.response?.data?.message;
-        const msg = esErrorDeRedOServidorCaido(err)
-          ? 'Sin conexión al servidor al intentar sincronizar.'
-          : Array.isArray(msgRaw)
-            ? msgRaw.join('. ')
-            : msgRaw || 'Error al sincronizar con el servidor.';
-        await actualizarItemColaOffline({
-          ...item,
-          intentos: (item.intentos || 0) + 1,
-          ultimoError: msg,
-        });
-        if (esErrorDeRedOServidorCaido(err)) {
-          break;
-        }
-      }
-    }
-
-    const restantes = await listarColaOffline();
-    setColaOffline(restantes);
-    setSincronizandoOffline(false);
-
-    if (okCount > 0) {
-      api
-        .get('/distintivo/catalogos')
-        .then((r) => setCatalogos(r.data?.data || null))
-        .catch(() => {});
-      setExitoFlujo(
-        `✓ Regularizadas ${okCount} entrega(s) pendiente(s) en el servidor.${
-          failCount > 0 ? ` Quedan ${failCount} con observación.` : ''
-        }`,
-      );
-    } else if (failCount > 0) {
-      setErrorFlujo(
-        'No se pudieron sincronizar las entregas pendientes. Revise el detalle en la Cola Offline.',
-      );
     }
   };
 
@@ -1574,7 +2171,9 @@ export default function DistintivoWorkspace({
     if (fltCondicion !== 'TODOS') params.condicion = fltCondicion;
     if (fltUsuarioId) params.usuarioId = fltUsuarioId;
     if (fltTipoEntrega !== 'TODOS') params.tipoEntrega = fltTipoEntrega;
+    if (fltCartaPoder !== 'TODOS') params.cartaPoder = fltCartaPoder;
     if (fltCodigoVerif.trim()) params.codigoVerificacion = fltCodigoVerif.trim();
+    if (fltNumeroVale.trim()) params.numeroVale = fltNumeroVale.trim();
     return params;
   }, [
     page,
@@ -1592,7 +2191,9 @@ export default function DistintivoWorkspace({
     fltCondicion,
     fltUsuarioId,
     fltTipoEntrega,
+    fltCartaPoder,
     fltCodigoVerif,
+    fltNumeroVale,
   ]);
 
   const cargarReporte = useCallback(async () => {
@@ -1617,9 +2218,14 @@ export default function DistintivoWorkspace({
     }
   }, [buildReporteParams, rolUsuario]);
 
+  const cargarReporteRef = useRef(cargarReporte);
+  cargarReporteRef.current = cargarReporte;
+
   useEffect(() => {
-    if (tab === 'reporte' && rolUsuario) cargarReporte();
-  }, [tab, rolUsuario, cargarReporte]);
+    if (tab === 'reporte' && rolUsuario) {
+      void cargarReporteRef.current();
+    }
+  }, [tab, rolUsuario, page, limit]);
 
   const handleExportar = async (formato: 'excel' | 'pdf' | 'csv') => {
     setExportando(formato);
@@ -1785,109 +2391,7 @@ export default function DistintivoWorkspace({
 
   return (
     <div className="space-y-6">
-      {/* Estado de conexión / Cola Offline para regularizar entregas sin internet */}
-      {(!enLinea || colaOffline.length > 0 || borradorRestaurado) && (
-        <div className="space-y-2">
-          {!enLinea && (
-            <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
-              <span>
-                <strong>Modo sin conexión detectado:</strong> Los avances se guardan localmente por partes y las entregas confirmadas quedarán en <strong>Cola Offline</strong> para regularizarlas cuando vuelva el internet o en la noche.
-              </span>
-            </div>
-          )}
-
-          {borradorRestaurado && validacion && (
-            <div className="p-2.5 rounded-lg border border-slate-300 bg-slate-50 text-xs text-text-main flex flex-wrap items-center justify-between gap-2">
-              <span>
-                <strong>✓ Borrador local restaurado:</strong> Se recuperó el avance guardado de{' '}
-                <strong>{validacion.colegiado.nombreCompleto}</strong> (CIP {validacion.colegiado.cip}).
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  reiniciarFlujo();
-                  setTermino('');
-                }}
-                className="text-xs font-semibold text-error hover:underline"
-              >
-                Descartar borrador
-              </button>
-            </div>
-          )}
-
-          {colaOffline.length > 0 && (
-            <div className="card border-amber-300 bg-amber-50/60 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-bold text-text-main">
-                    Cola Offline pendiente de regularización ({colaOffline.length})
-                  </h2>
-                  <p className="text-xs text-text-sec">
-                    Entregas guardadas localmente en esta PC mientras no había conexión. Sincronízalas cuando vuelva el internet o al cierre del día.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={sincronizandoOffline || !enLinea}
-                  onClick={() => void handleSincronizarColaOffline()}
-                  className="btn-primary text-xs disabled:opacity-50"
-                >
-                  {sincronizandoOffline
-                    ? 'Sincronizando...'
-                    : `Regularizar y Sincronizar Todo (${colaOffline.length})`}
-                </button>
-              </div>
-              <div className="space-y-2 max-h-60 overflow-y-auto">
-                {colaOffline.map((it) => (
-                  <div
-                    key={it.id}
-                    className="p-2.5 rounded border border-border-main bg-white flex flex-wrap items-center justify-between gap-2 text-xs"
-                  >
-                    <div>
-                      <div className="font-semibold text-text-main">
-                        {it.nombreCompleto} <span className="font-mono text-text-sec">(CIP {it.cip})</span>
-                      </div>
-                      <div className="text-text-sec">
-                        Vale: <strong className="font-mono">{it.numeroVale}</strong>
-                        {it.numeroPadron ? ` • Padrón: #${it.numeroPadron}` : ''} • {it.tipoEntrega} •{' '}
-                        {it.resumenProducto} • Guardado local:{' '}
-                        {new Date(it.createdAt).toLocaleTimeString('es-PE', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </div>
-                      {it.ultimoError && (
-                        <div className="text-error font-medium mt-0.5">{it.ultimoError}</div>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={sincronizandoOffline || !enLinea}
-                        onClick={() => void handleSincronizarColaOffline(it.id)}
-                        className="btn-secondary text-xs disabled:opacity-50"
-                      >
-                        Reintentar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={sincronizandoOffline}
-                        onClick={async () => {
-                          await eliminarItemColaOffline(it.id);
-                          setColaOffline(await listarColaOffline());
-                        }}
-                        className="text-xs text-error font-semibold hover:underline px-2"
-                      >
-                        Quitar
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+      {/* Modal centrado en medio de la pantalla cuando no hay conexión */}
 
       {/* Cabecera */}
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -1983,6 +2487,111 @@ export default function DistintivoWorkspace({
       {/* ==================== PESTAÑA 1: FLUJO GUIADO ==================== */}
       {tab === 'entrega' && (
         <div className="space-y-6">
+          {/* Barra de Mis Tickets del Usuario (solo si la sede tiene Ticket Automático activo) */}
+          {ticketsAutoActivoSede && (
+          <div
+            className={`card flex flex-wrap items-center justify-between gap-3 border-2 ${
+              !cargandoMisTickets && (misTickets?.disponiblesCount ?? 0) === 0
+                ? 'border-error bg-red-50/70'
+                : 'border-border-main bg-white'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-text-sec">
+                  Mis Tickets de Entrega (Automático)
+                </p>
+                {cargandoMisTickets && !misTickets ? (
+                  <p className="text-sm text-text-sec mt-0.5">Cargando tickets asignados...</p>
+                ) : (misTickets?.disponiblesCount ?? 0) > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-green-100 text-success">
+                      {misTickets?.disponiblesCount} disponible(s)
+                    </span>
+                    <span className="text-sm text-text-main">
+                      Próximo ticket a asignar:{' '}
+                      <strong className="font-mono text-primary">
+                        #{misTickets?.siguienteTicket?.numeroTicket}
+                      </strong>
+                    </span>
+                    <span className="text-xs text-text-sec">
+                      ({misTickets?.usadosCount ?? 0} usado(s))
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-sm font-semibold text-error mt-0.5">
+                    No tiene tickets disponibles. Registre su numeración (por rango o individual) para continuar entregando.
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorTicketsModal(null);
+                  setExitoTicketsModal(null);
+                  setModalMisTicketsOpen(true);
+                }}
+                className={
+                  !cargandoMisTickets && (misTickets?.disponiblesCount ?? 0) === 0
+                    ? 'btn-primary text-sm px-4 py-2'
+                    : 'btn-secondary text-sm px-4 py-2'
+                }
+              >
+                {!cargandoMisTickets && (misTickets?.disponiblesCount ?? 0) === 0
+                  ? 'Se acabaron los tickets — Registrar más'
+                  : 'Gestionar / Registrar Tickets'}
+              </button>
+            </div>
+          </div>
+          )}
+
+          {/* Selector inicial de Sede / Almacén para Administrador */}
+          {esAdminMultiSede && (catalogos?.locales || []).length > 0 && (
+            <div
+              className={`card space-y-2 border-2 ${
+                !localId
+                  ? 'border-amber-400 bg-amber-50/70'
+                  : 'border-border-main bg-white'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-text-main">
+                    1. Seleccione de qué Almacén / Sede entregará <span className="text-error">*</span>
+                  </h2>
+                  <p className="text-xs text-text-sec">
+                    {!localId
+                      ? 'Como administrador, indique primero desde qué sede / almacén realizará las entregas.'
+                      : `Entregando desde: ${localActual?.nombre || ''} ${localActual?.almacenNombre ? `(${localActual.almacenNombre})` : ''}`}
+                  </p>
+                </div>
+                <div className="w-full sm:w-80">
+                  <select
+                    aria-label="Seleccionar almacén o sede de entrega"
+                    value={localId}
+                    onChange={(e) => {
+                      const newLocId = Number(e.target.value);
+                      setLocalId(newLocId);
+                      const locObj = (catalogos?.locales || []).find((l) => l.id === newLocId);
+                      setAlmacenId(locObj?.almacenId || 0);
+                      setPadronError(null);
+                    }}
+                    className="input-field bg-white text-sm font-medium"
+                  >
+                    <option value={0}>-- Seleccione sede / almacén de entrega --</option>
+                    {(catalogos?.locales || []).map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.almacenNombre ? `${l.almacenNombre} (${l.nombre})` : `${l.codigo} — ${l.nombre}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Buscador DNI / CIP */}
           <form onSubmit={handleBuscarValidar} className="card space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2780,11 +3389,36 @@ export default function DistintivoWorkspace({
                       </div>
                     </div>
 
-                    {tipoEntrega === 'TERCERO' && validacion.autorizacionTerceroPrevia?.aceptaAutorizacionTercero && (
-                      <div className="p-3 rounded-lg bg-green-50 border border-green-300 text-xs text-green-900">
-                        <strong>✓ Pre-registro completado por el colegiado vía correo:</strong> Aceptó y garantizó expresamente la entrega a{' '}
-                        <strong>{validacion.autorizacionTerceroPrevia.terceroNombreCompleto}</strong> (DNI{' '}
-                        <span className="font-mono">{validacion.autorizacionTerceroPrevia.terceroDni}</span>). Los documentos subidos ya están disponibles abajo para visualizar.
+                    {(validacion.autorizacionTerceroPrevia ||
+                      autorizacionTercero ||
+                      docsRemotosTercero?.cartaPoder ||
+                      docsRemotosTercero?.dniColegiado ||
+                      docsRemotosTercero?.dniTercero ||
+                      cartaPoderDoc ||
+                      dniColegiadoDoc ||
+                      dniTerceroDoc) && (
+                      <div className="p-3 rounded-lg bg-green-50 border border-green-300 text-xs text-green-900 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          {validacion.autorizacionTerceroPrevia?.aceptaAutorizacionTercero ? (
+                            <>
+                              <strong>✓ Pre-registro / documentos de tercero detectados:</strong> Aceptó y garantizó la entrega a{' '}
+                              <strong>{validacion.autorizacionTerceroPrevia.terceroNombreCompleto}</strong> (DNI{' '}
+                              <span className="font-mono">{validacion.autorizacionTerceroPrevia.terceroDni}</span>).
+                            </>
+                          ) : (
+                            <>
+                              <strong>✓ Documentos de tercero cargados:</strong> Existen archivos adjuntos para entrega a tercero.
+                            </>
+                          )}{' '}
+                          Si el colegiado titular recoge personalmente, puede eliminarlos.
+                        </div>
+                        <button
+                          type="button"
+                          onClick={abrirModalEliminarDocsTercero}
+                          className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-red-300 bg-white text-red-700 hover:bg-red-50 whitespace-nowrap"
+                        >
+                          Eliminar documentos de tercero
+                        </button>
                       </div>
                     )}
 
@@ -3100,6 +3734,23 @@ export default function DistintivoWorkspace({
                         )}
 
                         {/* Carga sencilla (arrastrar y soltar o clic) de 3 documentos */}
+                        {(docsRemotosTercero?.cartaPoder ||
+                          docsRemotosTercero?.dniColegiado ||
+                          docsRemotosTercero?.dniTercero ||
+                          cartaPoderDoc ||
+                          dniColegiadoDoc ||
+                          dniTerceroDoc ||
+                          autorizacionTercero) && (
+                          <div className="flex items-center justify-end">
+                            <button
+                              type="button"
+                              onClick={abrirModalEliminarDocsTercero}
+                              className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-red-300 bg-white text-red-700 hover:bg-red-50"
+                            >
+                              Eliminar todos los documentos
+                            </button>
+                          </div>
+                        )}
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
                           {[
                             {
@@ -3251,7 +3902,7 @@ export default function DistintivoWorkspace({
 
                     {String(validacion?.colegiado?.tipoAsociado || '').toUpperCase().includes('VITALIC') && (
                       <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs font-medium">
-                        <strong>Exclusividad Vitalicio:</strong> No se exige huella digital ni firma digital, ya que los colegiados Vitalicios firman en físico en el padrón impreso. (Opcional si desea capturar huella).
+                        <strong>Vitalicio:</strong> La huella digital es obligatoria. No se exige firma digital, ya que los colegiados Vitalicios firman en físico en el padrón impreso.
                       </div>
                     )}
 
@@ -3373,6 +4024,15 @@ export default function DistintivoWorkspace({
                           >
                             {probandoSecugen ? 'Probando...' : 'Probar lector'}
                           </button>
+                          {esEntornoLocal && (
+                            <button
+                              type="button"
+                              onClick={handleSimularHuellaLocal}
+                              className="px-3 py-1.5 rounded-md border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 text-xs font-semibold"
+                            >
+                              Simular Huella (Local)
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -3428,6 +4088,12 @@ export default function DistintivoWorkspace({
                               alt="Firma digital recibida del colegiado"
                               className="w-full h-full object-contain p-1"
                             />
+                          ) : firmaBase64 ? (
+                            <img
+                              src={firmaBase64}
+                              alt="Firma digital simulada"
+                              className="w-full h-full object-contain p-1"
+                            />
                           ) : firmaRemota?.estado === 'PENDIENTE' && qrFirmaDataUrl ? (
                             <img
                               src={qrFirmaDataUrl}
@@ -3451,6 +4117,13 @@ export default function DistintivoWorkspace({
                               </p>
                               <p className="text-text-sec">
                                 Firma enviada por el colegiado desde su celular.
+                              </p>
+                            </>
+                          ) : firmaBase64 ? (
+                            <>
+                              <span className="badge-approved">FIRMA SIMULADA (LOCAL)</span>
+                              <p className="text-text-sec">
+                                Firma digital de prueba generada localmente para validación.
                               </p>
                             </>
                           ) : firmaRemota ? (
@@ -3582,6 +4255,16 @@ export default function DistintivoWorkspace({
                                   ? 'Enviar otro enlace por WhatsApp'
                                   : 'Enviar Firma por WhatsApp'}
                             </button>
+
+                            {esEntornoLocal && (
+                              <button
+                                type="button"
+                                onClick={handleSimularFirmaLocal}
+                                className="px-3 py-1.5 rounded-md border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 text-xs font-semibold"
+                              >
+                                Simular Firma (Local)
+                              </button>
+                            )}
 
                             {firmaRemota && (
                               <button
@@ -3825,6 +4508,9 @@ export default function DistintivoWorkspace({
                             }
                             className="input-field bg-white text-sm disabled:bg-slate-100 disabled:text-text-main disabled:cursor-not-allowed"
                           >
+                            {!sedeFijaBloqueada && (
+                              <option value={0}>-- Seleccione sede / almacén --</option>
+                            )}
                             {(catalogos?.locales || []).map((l) => (
                               <option key={l.id} value={l.id}>
                                 {l.codigo} — {l.nombre}
@@ -4289,44 +4975,87 @@ export default function DistintivoWorkspace({
 
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
                     <div className="md:col-span-4">
-                      <label htmlFor="dist-vale" className="label-field text-xs">
-                        N° de Vale / Ticket <span className="text-error">*</span>
-                      </label>
-                      <input
-                        id="dist-vale"
-                        type="text"
-                        required
-                        maxLength={50}
-                        value={numeroVale}
-                        onChange={(e) => {
-                          const limpio = e.target.value.replace(/[^A-Za-z0-9-]/g, '');
-                          setNumeroVale(limpio);
-                          if (valeError) setValeError(null);
-                        }}
-                        onBlur={() => {
-                          if (numeroVale.trim()) {
-                            void validarNumeroVale(numeroVale);
-                          }
-                        }}
-                        placeholder="Ej: 000125"
-                        className={`input-field text-sm font-mono ${
-                          valeError ? 'border-error focus:ring-error' : ''
-                        }`}
-                      />
-                      {validandoVale && (
-                        <p className="text-[11px] text-text-sec mt-1">Verificando disponibilidad...</p>
-                      )}
-                      {valeError && (
-                        <p role="alert" className="text-[11px] text-error font-semibold mt-1">
-                          {valeError}
-                        </p>
+                      {ticketsAutoActivoSede ? (
+                        <>
+                          <label className="label-field text-xs">
+                            N° de Vale / Ticket (Automático) <span className="text-error">*</span>
+                          </label>
+                          {misTickets?.siguienteTicket ? (
+                            <div className="rounded-lg border border-green-300 bg-green-50/70 px-3 py-2 flex items-center justify-between gap-2">
+                              <div>
+                                <p className="text-sm font-mono font-bold text-text-main">
+                                  #{misTickets.siguienteTicket.numeroTicket}
+                                </p>
+                                <p className="text-[11px] text-success font-medium">
+                                  Asignación automática ({misTickets.disponiblesCount} disp.)
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setModalMisTicketsOpen(true)}
+                                className="text-xs font-semibold text-primary hover:underline"
+                              >
+                                Ver lista
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="rounded-lg border border-error bg-red-50 px-3 py-2 flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-error">
+                                Sin tickets disponibles
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setModalMisTicketsOpen(true)}
+                                className="btn-primary text-xs px-2.5 py-1"
+                              >
+                                Registrar Tickets
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <label htmlFor="dist-vale" className="label-field text-xs">
+                            N° de Vale / Ticket <span className="text-error">*</span>
+                          </label>
+                          <input
+                            id="dist-vale"
+                            type="text"
+                            required
+                            maxLength={50}
+                            value={numeroVale}
+                            onChange={(e) => {
+                              const limpio = e.target.value.replace(/[^A-Za-z0-9-]/g, '');
+                              setNumeroVale(limpio);
+                              if (valeError) setValeError(null);
+                            }}
+                            onBlur={() => {
+                              if (numeroVale.trim()) {
+                                void validarNumeroVale(numeroVale);
+                              }
+                            }}
+                            placeholder="Ej: 000125"
+                            className={`input-field text-sm font-mono ${
+                              valeError ? 'border-error focus:ring-error' : ''
+                            }`}
+                          />
+                          {validandoVale && (
+                            <p className="text-[11px] text-text-sec mt-1">Verificando disponibilidad...</p>
+                          )}
+                          {valeError && (
+                            <p role="alert" className="text-[11px] text-error font-semibold mt-1">
+                              {valeError}
+                            </p>
+                          )}
+                        </>
                       )}
                     </div>
 
-                    {String(validacion?.colegiado?.tipoAsociado || '').toUpperCase().includes('VITALICIO') && (
+                    {(String(validacion?.colegiado?.tipoAsociado || '').toUpperCase().includes('VITALICIO') || padronActivoSede) && (
                       <div className="md:col-span-4">
                         <label htmlFor="dist-padron" className="label-field text-xs">
-                          N° de Padrón (Vitalicio) <span className="text-error">*</span>
+                          {padronActivoSede ? 'N° de Padrón' : 'N° de Padrón (Vitalicio)'}{' '}
+                          <span className="text-error">*</span>
                         </label>
                         <input
                           id="dist-padron"
@@ -4364,23 +5093,45 @@ export default function DistintivoWorkspace({
 
                     <div
                       className={
-                        String(validacion?.colegiado?.tipoAsociado || '').toUpperCase().includes('VITALICIO')
+                        String(validacion?.colegiado?.tipoAsociado || '').toUpperCase().includes('VITALICIO') ||
+                        padronActivoSede
                           ? 'md:col-span-4'
                           : 'md:col-span-8'
                       }
                     >
                       <label htmlFor="dist-obs" className="label-field text-xs">
-                        Observaciones de la entrega (opcional)
+                        {sinContactoColegiado ? (
+                          <>
+                            Observaciones de la entrega (obligatoria — sin correo ni teléfono){' '}
+                            <span className="text-error">*</span>
+                          </>
+                        ) : (
+                          'Observaciones de la entrega (opcional)'
+                        )}
                       </label>
                       <textarea
                         id="dist-obs"
                         rows={2}
                         maxLength={1000}
+                        required={sinContactoColegiado}
                         value={observaciones}
                         onChange={(e) => setObservaciones(e.target.value)}
-                        placeholder="Notas adicionales sobre la entrega en ventanilla..."
-                        className="input-field text-sm"
+                        placeholder={
+                          sinContactoColegiado
+                            ? 'Observación obligatoria (mín. 5 caracteres) por no tener correo ni teléfono...'
+                            : 'Notas adicionales sobre la entrega en ventanilla...'
+                        }
+                        className={`input-field text-sm ${
+                          sinContactoColegiado && observaciones.trim().length < 5
+                            ? 'border-amber-400 focus:ring-amber-400'
+                            : ''
+                        }`}
                       />
+                      {sinContactoColegiado && observaciones.trim().length < 5 && (
+                        <p className="text-[11px] text-amber-700 font-medium mt-1">
+                          El colegiado no tiene correo ni teléfono. Escriba una observación (mín. 5 caracteres) para habilitar el guardado.
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -4444,35 +5195,39 @@ export default function DistintivoWorkspace({
                             Huella SecuGen:{' '}
                             <strong
                               className={
-                                !huelleroActivoSede ||
-                                huella ||
-                                String(validacion?.colegiado?.tipoAsociado || '').toUpperCase().includes('VITALIC')
+                                !huelleroActivoSede || huella
                                   ? 'text-success'
                                   : 'text-error'
                               }
                             >
                               {!huelleroActivoSede
                                 ? 'Desactivado en sede ✓'
-                                : String(validacion?.colegiado?.tipoAsociado || '').toUpperCase().includes('VITALIC') && !huella
-                                  ? 'Opcional (Vitalicio) ✓'
-                                  : huella
-                                    ? 'Lista ✓'
-                                    : 'Pendiente'}
+                                : huella
+                                  ? 'Lista ✓'
+                                  : 'Pendiente'}
                             </strong>
                           </>
                         )}
                       </span>
                       <span>
-                        N° Vale:{' '}
-                        <strong className={numeroVale.trim() && !valeError ? 'text-success' : 'text-error'}>
-                          {numeroVale.trim() && !valeError
-                            ? `${numeroVale.trim()} ✓`
-                            : valeError
-                              ? 'Inválido/Repetido'
-                              : 'Pendiente'}
-                        </strong>
+                        {ticketsAutoActivoSede ? 'N° Ticket: ' : 'N° Vale: '}
+                        {ticketsAutoActivoSede ? (
+                          <strong className={misTickets?.siguienteTicket ? 'text-success' : 'text-error'}>
+                            {misTickets?.siguienteTicket
+                              ? `${misTickets.siguienteTicket.numeroTicket} (Auto) ✓`
+                              : 'Sin tickets'}
+                          </strong>
+                        ) : (
+                          <strong className={numeroVale.trim() && !valeError ? 'text-success' : 'text-error'}>
+                            {numeroVale.trim() && !valeError
+                              ? `${numeroVale.trim()} ✓`
+                              : valeError
+                                ? 'Inválido/Repetido'
+                                : 'Pendiente'}
+                          </strong>
+                        )}
                       </span>
-                      {String(validacion?.colegiado?.tipoAsociado || '').toUpperCase().includes('VITALICIO') && (
+                      {(String(validacion?.colegiado?.tipoAsociado || '').toUpperCase().includes('VITALICIO') || padronActivoSede) && (
                         <span>
                           N° Padrón:{' '}
                           <strong className={numeroPadron.trim() && !padronError ? 'text-success' : 'text-error'}>
@@ -4484,17 +5239,25 @@ export default function DistintivoWorkspace({
                           </strong>
                         </span>
                       )}
+                      {sinContactoColegiado && (
+                        <span>
+                          Observación:{' '}
+                          <strong className={observaciones.trim().length >= 5 ? 'text-success' : 'text-error'}>
+                            {observaciones.trim().length >= 5 ? 'Lista ✓' : 'Obligatoria'}
+                          </strong>
+                        </span>
+                      )}
                     </div>
                     <button
                       type="submit"
                       disabled={
                         registrandoEntrega ||
-                        validandoVale ||
                         validandoPadron ||
+                        (esAdminMultiSede && !localId) ||
                         !seleccionEntregaValida ||
+                        (sinContactoColegiado && observaciones.trim().length < 5) ||
                         (tipoEntrega === 'TITULAR' &&
                           huelleroActivoSede &&
-                          !String(validacion?.colegiado?.tipoAsociado || '').toUpperCase().includes('VITALIC') &&
                           !huella) ||
                         (tipoEntrega === 'TERCERO' &&
                           (!/^\d{8,12}$/.test(terceroDni.trim()) ||
@@ -4508,8 +5271,10 @@ export default function DistintivoWorkspace({
                             (!cartaPoderDoc && !docsRemotosTercero?.cartaPoder) ||
                             (!dniColegiadoDoc && !docsRemotosTercero?.dniColegiado) ||
                             (!dniTerceroDoc && !docsRemotosTercero?.dniTercero))) ||
-                        !numeroVale.trim() ||
-                        Boolean(valeError) ||
+                        (!ticketsAutoActivoSede && validandoVale) ||
+                        (ticketsAutoActivoSede
+                          ? !misTickets?.siguienteTicket
+                          : !numeroVale.trim() || Boolean(valeError)) ||
                         (String(validacion?.colegiado?.tipoAsociado || '').toUpperCase().includes('VITALICIO') &&
                           (!numeroPadron.trim() || Boolean(padronError)))
                       }
@@ -4537,7 +5302,7 @@ export default function DistintivoWorkspace({
           )}
 
           {/* Totales KPI */}
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
             <div className="card p-3.5">
               <p className="text-xs text-text-sec">Total Registros</p>
               <p className="text-xl font-bold text-text-main mt-1">
@@ -4548,6 +5313,12 @@ export default function DistintivoWorkspace({
               <p className="text-xs text-text-sec">Entregados</p>
               <p className="text-xl font-bold text-success mt-1">
                 {reporte?.totales.totalEntregados ?? 0}
+              </p>
+            </div>
+            <div className="card p-3.5">
+              <p className="text-xs text-text-sec">Con Carta Poder</p>
+              <p className="text-xl font-bold text-amber-700 mt-1">
+                {reporte?.totales.totalConCartaPoder ?? 0}
               </p>
             </div>
             <div className="card p-3.5">
@@ -4818,13 +5589,23 @@ export default function DistintivoWorkspace({
           </div>
 
           {/* Filtros completos */}
-          <div className="card p-4 space-y-3">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (page !== 1) {
+                setPage(1);
+              } else {
+                void cargarReporte();
+              }
+            }}
+            className="card p-4 space-y-3"
+          >
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
               <div className="md:col-span-2">
                 <label className="label-field text-xs">Local de Entrega</label>
                 <select
                   value={sedeFijaBloqueada && usuarioLocalId ? String(usuarioLocalId) : fltLocalId}
-                  onChange={(e) => { setFltLocalId(e.target.value); setPage(1); }}
+                  onChange={(e) => setFltLocalId(e.target.value)}
                   disabled={sedeFijaBloqueada}
                   className="input-field bg-white text-sm disabled:bg-slate-100 disabled:text-text-sec"
                 >
@@ -4843,7 +5624,7 @@ export default function DistintivoWorkspace({
                 <input
                   type="text"
                   value={fltDni}
-                  onChange={(e) => { setFltDni(e.target.value); setPage(1); }}
+                  onChange={(e) => setFltDni(e.target.value)}
                   placeholder="DNI..."
                   className="input-field text-sm"
                 />
@@ -4853,7 +5634,7 @@ export default function DistintivoWorkspace({
                 <input
                   type="text"
                   value={fltCip}
-                  onChange={(e) => { setFltCip(e.target.value); setPage(1); }}
+                  onChange={(e) => setFltCip(e.target.value)}
                   placeholder="N° CIP..."
                   className="input-field text-sm"
                 />
@@ -4863,7 +5644,7 @@ export default function DistintivoWorkspace({
                 <input
                   type="text"
                   value={fltNombre}
-                  onChange={(e) => { setFltNombre(e.target.value); setPage(1); }}
+                  onChange={(e) => setFltNombre(e.target.value)}
                   placeholder="Apellidos o nombres..."
                   className="input-field text-sm"
                 />
@@ -4872,7 +5653,7 @@ export default function DistintivoWorkspace({
                 <label className="label-field text-xs">Capítulo</label>
                 <select
                   value={fltCapitulo}
-                  onChange={(e) => { setFltCapitulo(e.target.value); setPage(1); }}
+                  onChange={(e) => setFltCapitulo(e.target.value)}
                   className="input-field bg-white text-sm"
                 >
                   <option value="">Todos los capítulos</option>
@@ -4885,7 +5666,7 @@ export default function DistintivoWorkspace({
                 <label className="label-field text-xs">Condición</label>
                 <select
                   value={fltCondicion}
-                  onChange={(e) => { setFltCondicion(e.target.value); setPage(1); }}
+                  onChange={(e) => setFltCondicion(e.target.value)}
                   className="input-field bg-white text-sm"
                 >
                   <option value="TODOS">Todas</option>
@@ -4901,7 +5682,7 @@ export default function DistintivoWorkspace({
                 <input
                   type="date"
                   value={fltFechaDesde}
-                  onChange={(e) => { setFltFechaDesde(e.target.value); setPage(1); }}
+                  onChange={(e) => setFltFechaDesde(e.target.value)}
                   className="input-field text-sm"
                 />
               </div>
@@ -4910,28 +5691,37 @@ export default function DistintivoWorkspace({
                 <input
                   type="date"
                   value={fltFechaHasta}
-                  onChange={(e) => { setFltFechaHasta(e.target.value); setPage(1); }}
+                  onChange={(e) => setFltFechaHasta(e.target.value)}
                   className="input-field text-sm"
                 />
               </div>
               <div className="md:col-span-2">
                 <label className="label-field text-xs">Usuario Entrega</label>
                 <select
-                  value={fltUsuarioId}
-                  onChange={(e) => { setFltUsuarioId(e.target.value); setPage(1); }}
-                  className="input-field bg-white text-sm"
+                  value={!esAdminMultiSede && usuarioActualId ? String(usuarioActualId) : fltUsuarioId}
+                  onChange={(e) => setFltUsuarioId(e.target.value)}
+                  disabled={!esAdminMultiSede}
+                  className="input-field bg-white text-sm disabled:bg-slate-100 disabled:text-text-sec"
                 >
-                  <option value="">Todos</option>
-                  {(catalogos?.usuarios || []).map((u) => (
-                    <option key={u.id} value={u.id}>{u.nombreCompleto}</option>
-                  ))}
+                  {esAdminMultiSede ? (
+                    <>
+                      <option value="">Todos</option>
+                      {(catalogos?.usuarios || []).map((u) => (
+                        <option key={u.id} value={u.id}>{u.nombreCompleto}</option>
+                      ))}
+                    </>
+                  ) : (
+                    <option value={usuarioActualId ? String(usuarioActualId) : ''}>
+                      Solo mis entregas
+                    </option>
+                  )}
                 </select>
               </div>
               <div className="md:col-span-2">
                 <label className="label-field text-xs">Estado Entrega</label>
                 <select
                   value={fltEstado}
-                  onChange={(e) => { setFltEstado(e.target.value as any); setPage(1); }}
+                  onChange={(e) => setFltEstado(e.target.value as any)}
                   className="input-field bg-white text-sm"
                 >
                   <option value="TODOS">Todos</option>
@@ -4940,29 +5730,48 @@ export default function DistintivoWorkspace({
                 </select>
               </div>
               <div className="md:col-span-2">
-                <label className="label-field text-xs">Tipo Entrega</label>
+                <label className="label-field text-xs">Carta Poder</label>
                 <select
-                  value={fltTipoEntrega}
-                  onChange={(e) => { setFltTipoEntrega(e.target.value as any); setPage(1); }}
+                  value={fltCartaPoder}
+                  onChange={(e) => setFltCartaPoder(e.target.value as any)}
                   className="input-field bg-white text-sm"
                 >
                   <option value="TODOS">Todos</option>
-                  <option value="TITULAR">Titular</option>
-                  <option value="TERCERO">Tercero (Carta Poder)</option>
+                  <option value="CON">Con Carta Poder</option>
+                  <option value="SIN">Sin Carta Poder</option>
                 </select>
+              </div>
+              <div className="md:col-span-2">
+                <label className="label-field text-xs">Cód. Ticket / Vale</label>
+                <input
+                  type="text"
+                  value={fltNumeroVale}
+                  onChange={(e) => setFltNumeroVale(e.target.value.trim())}
+                  placeholder="Ej: 000125"
+                  className="input-field text-sm font-mono"
+                />
               </div>
               <div className="md:col-span-2">
                 <label className="label-field text-xs">Cód. Verificación</label>
                 <input
                   type="text"
                   value={fltCodigoVerif}
-                  onChange={(e) => { setFltCodigoVerif(e.target.value.toUpperCase()); setPage(1); }}
+                  onChange={(e) => setFltCodigoVerif(e.target.value.toUpperCase())}
                   placeholder="TER-..."
                   className="input-field text-sm font-mono"
                 />
               </div>
+              <div className="md:col-span-2 flex items-end">
+                <button
+                  type="submit"
+                  disabled={loadingReporte}
+                  className="btn-primary w-full text-sm py-2"
+                >
+                  {loadingReporte ? 'Buscando...' : 'Buscar'}
+                </button>
+              </div>
             </div>
-          </div>
+          </form>
 
           {/* Tabla del Reporte con Fecha y Hora separadas */}
           <div className="card p-0 overflow-hidden">
@@ -5005,7 +5814,7 @@ export default function DistintivoWorkspace({
                               Vale: {r.numeroVale}
                             </div>
                           )}
-                          {r.condicionColegiado === 'VITALICIO' && r.numeroPadron && (
+                          {r.numeroPadron && (
                             <div className="font-mono font-semibold text-text-main">
                               Padrón: {r.numeroPadron}
                             </div>
@@ -5022,51 +5831,157 @@ export default function DistintivoWorkspace({
                             </span>
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 text-center align-middle">
-                          {r.huellaPngBase64 ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPreviewImagen({
-                                  titulo: `Huella Digital — ${r.nombreCompleto} (CIP ${r.cip})`,
-                                  src: `data:image/png;base64,${r.huellaPngBase64}`,
-                                })
-                              }
-                              className="inline-flex items-center justify-center h-14 border border-border-main rounded bg-white p-1 hover:border-primary"
-                              title="Clic para ampliar huella"
-                            >
-                              <img
-                                src={`data:image/png;base64,${r.huellaPngBase64}`}
-                                alt="Huella"
-                                className="w-10 h-12 object-contain"
-                              />
-                            </button>
-                          ) : (
-                            <span className="text-text-sec">Sin huella</span>
-                          )}
+                        <td
+                          className="py-2.5 px-3 text-center align-middle"
+                          onDragOver={
+                            esAdminMultiSede ||
+                            (!r.huellaPngBase64 &&
+                              r.estado === 'ENTREGADO' &&
+                              String(r.entregadoPor || '') === String(usuarioActualId || ''))
+                              ? (e) => e.preventDefault()
+                              : undefined
+                          }
+                          onDrop={
+                            esAdminMultiSede ||
+                            (!r.huellaPngBase64 &&
+                              r.estado === 'ENTREGADO' &&
+                              String(r.entregadoPor || '') === String(usuarioActualId || ''))
+                              ? (e) => {
+                                  e.preventDefault();
+                                  void subirBiometriaRapida(
+                                    r.id,
+                                    'huella',
+                                    e.dataTransfer.files?.[0] || null,
+                                  );
+                                }
+                              : undefined
+                          }
+                        >
+                          <div className="flex flex-col items-center gap-1">
+                            {r.huellaPngBase64 ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewImagen({
+                                    titulo: `Huella Digital — ${r.nombreCompleto} (CIP ${r.cip})`,
+                                    src: `data:image/png;base64,${r.huellaPngBase64}`,
+                                  })
+                                }
+                                className="inline-flex items-center justify-center h-14 border border-border-main rounded bg-white p-1 hover:border-primary"
+                                title="Clic para ampliar huella"
+                              >
+                                <img
+                                  src={`data:image/png;base64,${r.huellaPngBase64}`}
+                                  alt="Huella"
+                                  className="w-10 h-12 object-contain"
+                                />
+                              </button>
+                            ) : (
+                              <span className="text-text-sec">Sin huella</span>
+                            )}
+                            {(esAdminMultiSede ||
+                              (r.estado === 'ENTREGADO' &&
+                                String(r.entregadoPor || '') === String(usuarioActualId || '') &&
+                                (!r.huellaPngBase64 || Boolean(r.regularizacionTerceroHabilitada)))) && (
+                              <label
+                                title="Clic para subir al instante o arrastre una imagen aquí"
+                                className="text-[11px] font-semibold text-[#8f0404] hover:underline cursor-pointer"
+                              >
+                                {subiendoBiometriaKey === `${r.id}-huella`
+                                  ? 'Subiendo...'
+                                  : r.huellaPngBase64
+                                    ? 'Cambiar'
+                                    : 'Subir huella'}
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/webp"
+                                  disabled={subiendoBiometriaKey === `${r.id}-huella`}
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0] || null;
+                                    e.target.value = '';
+                                    void subirBiometriaRapida(r.id, 'huella', file);
+                                  }}
+                                  className="sr-only"
+                                />
+                              </label>
+                            )}
+                          </div>
                         </td>
-                        <td className="py-2.5 px-3 text-center align-middle">
-                          {r.firmaBase64 ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPreviewImagen({
-                                  titulo: `Firma Digital — ${r.nombreCompleto} (CIP ${r.cip})`,
-                                  src: `data:image/png;base64,${r.firmaBase64}`,
-                                })
-                              }
-                              className="inline-flex items-center justify-center h-14 border border-border-main rounded bg-white p-1 hover:border-primary"
-                              title="Clic para ampliar firma"
-                            >
-                              <img
-                                src={`data:image/png;base64,${r.firmaBase64}`}
-                                alt="Firma"
-                                className="w-20 h-12 object-contain"
-                              />
-                            </button>
-                          ) : (
-                            <span className="text-text-sec">Sin firma</span>
-                          )}
+                        <td
+                          className="py-2.5 px-3 text-center align-middle"
+                          onDragOver={
+                            esAdminMultiSede ||
+                            (!r.firmaBase64 &&
+                              r.estado === 'ENTREGADO' &&
+                              String(r.entregadoPor || '') === String(usuarioActualId || ''))
+                              ? (e) => e.preventDefault()
+                              : undefined
+                          }
+                          onDrop={
+                            esAdminMultiSede ||
+                            (!r.firmaBase64 &&
+                              r.estado === 'ENTREGADO' &&
+                              String(r.entregadoPor || '') === String(usuarioActualId || ''))
+                              ? (e) => {
+                                  e.preventDefault();
+                                  void subirBiometriaRapida(
+                                    r.id,
+                                    'firma',
+                                    e.dataTransfer.files?.[0] || null,
+                                  );
+                                }
+                              : undefined
+                          }
+                        >
+                          <div className="flex flex-col items-center gap-1">
+                            {r.firmaBase64 ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewImagen({
+                                    titulo: `Firma Digital — ${r.nombreCompleto} (CIP ${r.cip})`,
+                                    src: `data:image/png;base64,${r.firmaBase64}`,
+                                  })
+                                }
+                                className="inline-flex items-center justify-center h-14 border border-border-main rounded bg-white p-1 hover:border-primary"
+                                title="Clic para ampliar firma"
+                              >
+                                <img
+                                  src={`data:image/png;base64,${r.firmaBase64}`}
+                                  alt="Firma"
+                                  className="w-20 h-12 object-contain"
+                                />
+                              </button>
+                            ) : (
+                              <span className="text-text-sec">Sin firma</span>
+                            )}
+                            {(esAdminMultiSede ||
+                              (r.estado === 'ENTREGADO' &&
+                                String(r.entregadoPor || '') === String(usuarioActualId || '') &&
+                                (!r.firmaBase64 || Boolean(r.regularizacionTerceroHabilitada)))) && (
+                              <label
+                                title="Clic para subir al instante o arrastre una imagen aquí"
+                                className="text-[11px] font-semibold text-[#8f0404] hover:underline cursor-pointer"
+                              >
+                                {subiendoBiometriaKey === `${r.id}-firma`
+                                  ? 'Subiendo...'
+                                  : r.firmaBase64
+                                    ? 'Cambiar'
+                                    : 'Subir firma'}
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/webp"
+                                  disabled={subiendoBiometriaKey === `${r.id}-firma`}
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0] || null;
+                                    e.target.value = '';
+                                    void subirBiometriaRapida(r.id, 'firma', file);
+                                  }}
+                                  className="sr-only"
+                                />
+                              </label>
+                            )}
+                          </div>
                         </td>
                         <td className="py-2.5 px-3 whitespace-nowrap font-mono text-text-main">
                           {new Date(r.fechaEntrega).toLocaleDateString('es-PE', {
@@ -5636,17 +6551,121 @@ export default function DistintivoWorkspace({
                       : 'TITULAR'}
                   </span>
                 </div>
-                <p className="text-xs text-white/90 mt-1">
-                  Fecha:{' '}
-                  {new Date(detalleEntregaModal.fechaEntrega).toLocaleString('es-PE', {
-                    timeZone: 'America/Lima',
-                    dateStyle: 'medium',
-                    timeStyle: 'short',
-                  })}{' '}
-                  • Sede: {detalleEntregaModal.localNombre || 'No registrada'} • Vale:{' '}
-                  {detalleEntregaModal.numeroVale ? `#${detalleEntregaModal.numeroVale}` : '—'} • Padrón:{' '}
-                  {detalleEntregaModal.numeroPadron ? `#${detalleEntregaModal.numeroPadron}` : '—'}
-                </p>
+                <div className="text-xs text-white/90 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span>
+                    Fecha:{' '}
+                    {new Date(detalleEntregaModal.fechaEntrega).toLocaleString('es-PE', {
+                      timeZone: 'America/Lima',
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })}{' '}
+                    • Sede: {detalleEntregaModal.localNombre || 'No registrada'} • Vale:{' '}
+                    {detalleEntregaModal.numeroVale ? `#${detalleEntregaModal.numeroVale}` : '—'}
+                  </span>
+                  {esAdminMultiSede && !editandoValeModal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNuevoValeModal(detalleEntregaModal.numeroVale || '');
+                        setErrorValeModal(null);
+                        setEditandoValeModal(true);
+                      }}
+                      className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-white text-[11px] font-semibold"
+                    >
+                      Editar Ticket
+                    </button>
+                  )}
+                  <span>
+                    • Padrón:{' '}
+                    {detalleEntregaModal.numeroPadron ? `#${detalleEntregaModal.numeroPadron}` : '—'}
+                  </span>
+                  {esAdminMultiSede && !editandoPadronModal && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNuevoPadronModal(detalleEntregaModal.numeroPadron || '');
+                        setErrorPadronModal(null);
+                        setEditandoValeModal(false);
+                        setEditandoPadronModal(true);
+                      }}
+                      className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-white text-[11px] font-semibold"
+                    >
+                      Editar Padrón
+                    </button>
+                  )}
+                </div>
+                {esAdminMultiSede && editandoPadronModal && (
+                  <form onSubmit={handleGuardarPadronModal} className="mt-2 flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={nuevoPadronModal}
+                      onChange={(e) => setNuevoPadronModal(e.target.value)}
+                      placeholder="N° de Padrón"
+                      maxLength={50}
+                      disabled={guardandoPadronModal}
+                      className="px-2 py-1 rounded text-xs font-mono text-text-main bg-white border border-white/60 w-36 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={guardandoPadronModal}
+                      className="px-2.5 py-1 rounded bg-white text-[#8f0404] text-xs font-bold hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      {guardandoPadronModal ? 'Guardando...' : 'Guardar'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={guardandoPadronModal}
+                      onClick={() => {
+                        setEditandoPadronModal(false);
+                        setErrorPadronModal(null);
+                      }}
+                      className="px-2 py-1 rounded bg-white/20 text-white text-xs font-semibold hover:bg-white/30"
+                    >
+                      Cancelar
+                    </button>
+                    {errorPadronModal && (
+                      <span className="text-[11px] bg-red-950/70 text-red-100 px-2 py-0.5 rounded">
+                        {errorPadronModal}
+                      </span>
+                    )}
+                  </form>
+                )}
+                {esAdminMultiSede && editandoValeModal && (
+                  <form onSubmit={handleGuardarValeModal} className="mt-2 flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={nuevoValeModal}
+                      onChange={(e) => setNuevoValeModal(e.target.value)}
+                      placeholder="N° Ticket / Vale"
+                      maxLength={50}
+                      disabled={guardandoValeModal}
+                      className="px-2 py-1 rounded text-xs font-mono text-text-main bg-white border border-white/60 w-36 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={guardandoValeModal}
+                      className="px-2.5 py-1 rounded bg-white text-[#8f0404] text-xs font-bold hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      {guardandoValeModal ? 'Guardando...' : 'Guardar'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={guardandoValeModal}
+                      onClick={() => {
+                        setEditandoValeModal(false);
+                        setErrorValeModal(null);
+                      }}
+                      className="px-2 py-1 rounded bg-white/20 text-white text-xs font-semibold hover:bg-white/30"
+                    >
+                      Cancelar
+                    </button>
+                    {errorValeModal && (
+                      <span className="text-[11px] bg-red-950/70 text-red-100 px-2 py-0.5 rounded">
+                        {errorValeModal}
+                      </span>
+                    )}
+                  </form>
+                )}
               </div>
               <button
                 type="button"
@@ -5894,9 +6913,185 @@ export default function DistintivoWorkspace({
                   </div>
                 </div>
               )}
+
+              {regularizarTerceroOpen && detalleEntregaModal.estado === 'ENTREGADO' && (
+                <form
+                  onSubmit={handleRegularizarEntregaTercero}
+                  className="p-4 rounded-lg border border-amber-300 bg-amber-50/60 space-y-3 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-bold text-text-main text-sm">
+                      Regularizar Entrega como Tercero (Carta Poder)
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setRegularizarTerceroOpen(false)}
+                      className="text-text-sec hover:text-text-main font-semibold"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                  {errorRegTercero && (
+                    <div className="p-2.5 rounded border border-error bg-red-50 text-error font-medium">
+                      {errorRegTercero}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="label-field text-xs">Carta Poder (PDF/Img) *</label>
+                      <input
+                        type="file"
+                        accept=".pdf,image/png,image/jpeg,image/webp"
+                        onChange={(e) => handleLeerArchivoRegTercero(e.target.files?.[0], setRegTerCartaDoc)}
+                        className="text-[11px] w-full"
+                      />
+                      {regTerCartaDoc && <p className="text-[10px] text-success mt-0.5 truncate">✓ {regTerCartaDoc.nombre}</p>}
+                    </div>
+                    <div>
+                      <label className="label-field text-xs">DNI Colegiado (PDF/Img) *</label>
+                      <input
+                        type="file"
+                        accept=".pdf,image/png,image/jpeg,image/webp"
+                        onChange={(e) => handleLeerArchivoRegTercero(e.target.files?.[0], setRegTerDniColDoc)}
+                        className="text-[11px] w-full"
+                      />
+                      {regTerDniColDoc && <p className="text-[10px] text-success mt-0.5 truncate">✓ {regTerDniColDoc.nombre}</p>}
+                    </div>
+                    <div>
+                      <label className="label-field text-xs">DNI Tercero (PDF/Img) *</label>
+                      <input
+                        type="file"
+                        accept=".pdf,image/png,image/jpeg,image/webp"
+                        onChange={(e) => handleLeerArchivoRegTercero(e.target.files?.[0], setRegTerDniTerDoc)}
+                        className="text-[11px] w-full"
+                      />
+                      {regTerDniTerDoc && <p className="text-[10px] text-success mt-0.5 truncate">✓ {regTerDniTerDoc.nombre}</p>}
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={guardandoRegTercero}
+                      className="btn-primary text-xs px-4 py-1.5 disabled:opacity-50"
+                    >
+                      {guardandoRegTercero ? 'Guardando...' : 'Guardar Documentos'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
 
-            <div className="px-6 py-3 bg-slate-50 border-t border-border-main flex justify-end">
+            <div className="px-6 py-3 bg-slate-50 border-t border-border-main flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {esAdminMultiSede &&
+                  detalleEntregaModal.estado === 'ENTREGADO' &&
+                  (detalleEntregaModal.tipoEntrega !== 'TERCERO' ||
+                    !detalleEntregaModal.huellaRegistrada ||
+                    !detalleEntregaModal.firmaRegistrada) && (
+                    <button
+                      type="button"
+                      disabled={habilitandoRegTercero}
+                      onClick={() =>
+                        handleToggleHabilitarRegTercero(
+                          detalleEntregaModal.id,
+                          !detalleEntregaModal.regularizacionTerceroHabilitada,
+                        )
+                      }
+                      className={`text-xs px-3 py-1.5 rounded-md font-semibold border transition-colors ${
+                        detalleEntregaModal.regularizacionTerceroHabilitada
+                          ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                          : 'bg-white border-border-main text-text-main hover:bg-slate-100'
+                      } disabled:opacity-50`}
+                    >
+                      {habilitandoRegTercero
+                        ? 'Actualizando...'
+                        : detalleEntregaModal.regularizacionTerceroHabilitada
+                          ? '✓ Regularización activada al operador (Desactivar)'
+                          : 'Activar regularización al operador'}
+                    </button>
+                  )}
+                {(esAdminMultiSede ||
+                  String(detalleEntregaModal.entregadoPor || '') ===
+                    String(usuarioActualId || '')) &&
+                  detalleEntregaModal.estado === 'ENTREGADO' && (
+                    <>
+                      {!detalleEntregaModal.huellaRegistrada && (
+                        <label className="btn-secondary text-xs cursor-pointer">
+                          {subiendoBiometriaKey === `${detalleEntregaModal.id}-huella`
+                            ? 'Subiendo huella...'
+                            : 'Subir Huella'}
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            disabled={subiendoBiometriaKey === `${detalleEntregaModal.id}-huella`}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0] || null;
+                              e.target.value = '';
+                              void subirBiometriaRapida(detalleEntregaModal.id, 'huella', file);
+                            }}
+                            className="sr-only"
+                          />
+                        </label>
+                      )}
+                      {!detalleEntregaModal.firmaRegistrada && (
+                        <label className="btn-secondary text-xs cursor-pointer">
+                          {subiendoBiometriaKey === `${detalleEntregaModal.id}-firma`
+                            ? 'Subiendo firma...'
+                            : 'Subir Firma'}
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            disabled={subiendoBiometriaKey === `${detalleEntregaModal.id}-firma`}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0] || null;
+                              e.target.value = '';
+                              void subirBiometriaRapida(detalleEntregaModal.id, 'firma', file);
+                            }}
+                            className="sr-only"
+                          />
+                        </label>
+                      )}
+                    </>
+                  )}
+                {detalleEntregaModal.estado === 'ENTREGADO' &&
+                  detalleEntregaModal.tipoEntrega !== 'TERCERO' &&
+                  !regularizarTerceroOpen &&
+                  (esAdminMultiSede ||
+                    ((Boolean(detalleEntregaModal.regularizacionTerceroHabilitada) ||
+                      Boolean(
+                        catalogos?.locales?.find((l) => l.id === detalleEntregaModal.localId)
+                          ?.regularizarTerceroActivo,
+                      )) &&
+                      String(detalleEntregaModal.entregadoPor || '') ===
+                        String(usuarioActualId || ''))) && (
+                    <button
+                      type="button"
+                      onClick={() => setRegularizarTerceroOpen(true)}
+                      className="btn-primary text-xs"
+                    >
+                      Regularizar como Tercero (Carta Poder)
+                    </button>
+                  )}
+                {detalleEntregaModal.estado === 'ENTREGADO' &&
+                  detalleEntregaModal.tipoEntrega === 'TERCERO' &&
+                  !regularizarTerceroOpen &&
+                  (esAdminMultiSede ||
+                    (Boolean(
+                      catalogos?.locales?.find((l) => l.id === detalleEntregaModal.localId)
+                        ?.regularizarTerceroActivo,
+                    ) &&
+                      String(detalleEntregaModal.entregadoPor || '') ===
+                        String(usuarioActualId || ''))) && (
+                    <button
+                      type="button"
+                      disabled={cambiandoATitular}
+                      onClick={() => void handleCambiarATitular()}
+                      className="btn-secondary text-xs disabled:opacity-50"
+                    >
+                      {cambiandoATitular ? 'Cambiando...' : 'Cambiar a Titular'}
+                    </button>
+                  )}
+              </div>
               <button
                 type="button"
                 onClick={() => setDetalleEntregaModal(null)}
@@ -5935,6 +7130,625 @@ export default function DistintivoWorkspace({
                 alt={previewImagen.titulo}
                 className="max-h-72 object-contain"
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de confirmación para eliminar todos los documentos de tercero */}
+      {mostrarModalEliminarDocsTercero && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+          onClick={() => !eliminandoDocsTercero && setMostrarModalEliminarDocsTercero(false)}
+        >
+          <div
+            className="bg-white rounded-lg border border-border-main max-w-md w-full p-5 space-y-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border-main pb-2">
+              <h3 className="text-base font-bold text-red-700">
+                Eliminar todos los documentos de tercero
+              </h3>
+              <button
+                type="button"
+                disabled={eliminandoDocsTercero}
+                onClick={() => setMostrarModalEliminarDocsTercero(false)}
+                className="text-xs font-bold text-text-sec hover:text-text-main"
+              >
+                Cerrar ✕
+              </button>
+            </div>
+
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-900 space-y-1">
+              <p className="font-semibold">
+                Esta acción eliminará todos los documentos subidos por tercero (Carta Poder, copia de DNI del colegiado y copia de DNI del tercero) y anulará la autorización previa.
+              </p>
+              <p>Úsela cuando el colegiado titular recoja su distintivo personalmente.</p>
+            </div>
+
+            <div>
+              <label htmlFor="confirmar-eliminar-docs" className="label-field text-xs">
+                Para confirmar, escriba <strong className="font-mono text-red-700">eliminar</strong>:
+              </label>
+              <input
+                id="confirmar-eliminar-docs"
+                type="text"
+                autoFocus
+                value={textoConfirmarEliminarDocs}
+                onChange={(e) => setTextoConfirmarEliminarDocs(e.target.value)}
+                placeholder="Escriba eliminar"
+                className="input-field text-sm font-mono mt-1"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border-main">
+              <button
+                type="button"
+                disabled={eliminandoDocsTercero}
+                onClick={() => setMostrarModalEliminarDocsTercero(false)}
+                className="btn-secondary text-xs"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={
+                  eliminandoDocsTercero ||
+                  textoConfirmarEliminarDocs.trim().toLowerCase() !== 'eliminar'
+                }
+                onClick={handleEliminarTodosDocsTercero}
+                className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {eliminandoDocsTercero ? 'Eliminando...' : 'Eliminar todos los documentos'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Mis Tickets de Entrega (Registro por Rango / Individual, Edición y Eliminación solo si no fueron usados) */}
+      {modalMisTicketsOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mis Tickets de Entrega"
+        >
+          <div className="bg-white rounded-xl border border-border-main shadow-xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-border-main flex items-center justify-between bg-slate-50">
+              <div>
+                <h3 className="text-base font-bold text-text-main">
+                  Mis Tickets de Entrega (Asignación Automática)
+                </h3>
+                <p className="text-xs text-text-sec mt-0.5">
+                  Registre sus tickets por rango o de forma individual. Solo puede eliminar un rango o ticket unitario si ningún ticket del mismo ha sido utilizado. Solo el Administrador puede editar tickets.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setModalMisTicketsOpen(false);
+                  setEditandoTicketId(null);
+                }}
+                className="btn-secondary text-xs px-3 py-1.5"
+              >
+                Cerrar
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-5">
+              {errorTicketsModal && (
+                <div className="rounded-lg border border-error bg-red-50 px-3 py-2 text-xs font-medium text-error">
+                  {errorTicketsModal}
+                </div>
+              )}
+              {exitoTicketsModal && (
+                <div className="rounded-lg border border-green-300 bg-green-50 px-3 py-2 text-xs font-medium text-success">
+                  {exitoTicketsModal}
+                </div>
+              )}
+
+              {esAdminMultiSede && (
+                <div className="flex items-center gap-2 border-b border-border-main pb-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTabModalTickets('MIS');
+                      setEditandoTicketId(null);
+                      setErrorTicketsModal(null);
+                      setExitoTicketsModal(null);
+                    }}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold border ${
+                      tabModalTickets === 'MIS'
+                        ? 'bg-primary text-white border-primary'
+                        : 'bg-white text-text-sec border-border-main hover:text-text-main'
+                    }`}
+                  >
+                    Mis Tickets
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTabModalTickets('ADMIN');
+                      setEditandoTicketId(null);
+                      setErrorTicketsModal(null);
+                      setExitoTicketsModal(null);
+                      void cargarAdminTickets();
+                    }}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold border ${
+                      tabModalTickets === 'ADMIN'
+                        ? 'bg-primary text-white border-primary'
+                        : 'bg-white text-text-sec border-border-main hover:text-text-main'
+                    }`}
+                  >
+                    Administrar Todos los Tickets (Editar / Bloquear)
+                  </button>
+                </div>
+              )}
+
+              {tabModalTickets === 'ADMIN' && esAdminMultiSede ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="w-full sm:w-64">
+                      <select
+                        aria-label="Filtrar por usuario"
+                        value={adminFiltroUsuarioId}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setAdminFiltroUsuarioId(v);
+                          void cargarAdminTickets(v, adminFiltroEstadoTickets);
+                        }}
+                        className="input-field text-xs bg-white"
+                      >
+                        <option value="">Todos los usuarios</option>
+                        {adminTicketsUsuarios.map((u) => (
+                          <option key={u.id} value={String(u.id)}>
+                            {u.nombreCompleto} ({u.username})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(['TODOS', 'DISPONIBLE', 'BLOQUEADO', 'USADO'] as const).map((est) => (
+                        <button
+                          key={est}
+                          type="button"
+                          onClick={() => {
+                            setAdminFiltroEstadoTickets(est);
+                            void cargarAdminTickets(adminFiltroUsuarioId, est);
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
+                            adminFiltroEstadoTickets === est
+                              ? 'bg-primary text-white border-primary'
+                              : 'bg-white text-text-sec border-border-main'
+                          }`}
+                        >
+                          {est === 'TODOS'
+                            ? 'Todos'
+                            : est === 'DISPONIBLE'
+                              ? 'Disponibles'
+                              : est === 'BLOQUEADO'
+                                ? 'Bloqueados'
+                                : 'Usados'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="border border-border-main rounded-lg overflow-hidden">
+                    <div className="max-h-80 overflow-y-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="bg-slate-50 border-b border-border-main sticky top-0">
+                          <tr>
+                            <th className="px-3 py-2 font-semibold text-text-sec">Usuario</th>
+                            <th className="px-3 py-2 font-semibold text-text-sec">N° Ticket</th>
+                            <th className="px-3 py-2 font-semibold text-text-sec">Estado</th>
+                            <th className="px-3 py-2 font-semibold text-text-sec">Detalle</th>
+                            <th className="px-3 py-2 font-semibold text-text-sec text-right">Acciones Admin</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border-main bg-white">
+                          {cargandoAdminTickets ? (
+                            <tr>
+                              <td colSpan={5} className="px-3 py-6 text-center text-text-sec">
+                                Cargando tickets...
+                              </td>
+                            </tr>
+                          ) : adminTickets.length === 0 ? (
+                            <tr>
+                              <td colSpan={5} className="px-3 py-6 text-center text-text-sec">
+                                No se encontraron tickets con los filtros seleccionados.
+                              </td>
+                            </tr>
+                          ) : (
+                            adminTickets.map((t) => {
+                              const estaEditando = editandoTicketId === t.id;
+                              return (
+                                <tr key={t.id} className="hover:bg-slate-50/60">
+                                  <td className="px-3 py-2 text-text-main">
+                                    <div className="font-medium">{t.usuarioNombre}</div>
+                                    <div className="text-[11px] text-text-sec">@{t.usuarioUsername}</div>
+                                  </td>
+                                  <td className="px-3 py-2 font-mono font-semibold text-text-main">
+                                    {estaEditando ? (
+                                      <input
+                                        type="text"
+                                        maxLength={50}
+                                        value={editandoTicketValor}
+                                        onChange={(e) =>
+                                          setEditandoTicketValor(
+                                            e.target.value.replace(/[^A-Za-z0-9-]/g, ''),
+                                          )
+                                        }
+                                        className="input-field text-xs font-mono py-1 px-2 w-32"
+                                      />
+                                    ) : (
+                                      `#${t.numeroTicket}`
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2">
+                                    {t.estado === 'DISPONIBLE' ? (
+                                      <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-green-100 text-success">
+                                        DISPONIBLE
+                                      </span>
+                                    ) : t.estado === 'BLOQUEADO' ? (
+                                      <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">
+                                        BLOQUEADO
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-200 text-text-sec">
+                                        USADO
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-3 py-2 text-text-sec">
+                                    {t.estado === 'USADO'
+                                      ? `${t.entregaCodigo || 'Entregado'}${t.colegiadoCip ? ` • CIP ${t.colegiadoCip}` : ''}`
+                                      : t.estado === 'BLOQUEADO'
+                                        ? 'Bloqueado por Admin'
+                                        : 'Listo para asignar'}
+                                  </td>
+                                  <td className="px-3 py-2 text-right whitespace-nowrap">
+                                    {estaEditando ? (
+                                      <div className="inline-flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          disabled={procesandoTicketId === t.id}
+                                          onClick={() => handleAdminGuardarEdicionTicket(t.id)}
+                                          className="btn-primary text-[11px] px-2.5 py-1"
+                                        >
+                                          Guardar
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setEditandoTicketId(null);
+                                            setEditandoTicketValor('');
+                                          }}
+                                          className="btn-secondary text-[11px] px-2.5 py-1"
+                                        >
+                                          Cancelar
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <div className="inline-flex items-center gap-2">
+                                        <button
+                                          type="button"
+                                          disabled={procesandoTicketId === t.id}
+                                          onClick={() => {
+                                            setEditandoTicketId(t.id);
+                                            setEditandoTicketValor(t.numeroTicket);
+                                          }}
+                                          className="text-xs font-semibold text-primary hover:underline"
+                                        >
+                                          Editar
+                                        </button>
+                                        {t.estado !== 'USADO' && (
+                                          <button
+                                            type="button"
+                                            disabled={procesandoTicketId === t.id}
+                                            onClick={() =>
+                                              handleAdminCambiarEstadoTicket(
+                                                t.id,
+                                                t.estado === 'BLOQUEADO' ? 'DISPONIBLE' : 'BLOQUEADO',
+                                                t.numeroTicket,
+                                              )
+                                            }
+                                            className={`text-xs font-semibold hover:underline ${
+                                              t.estado === 'BLOQUEADO' ? 'text-success' : 'text-amber-700'
+                                            }`}
+                                          >
+                                            {t.estado === 'BLOQUEADO' ? 'Desbloquear' : 'Bloquear'}
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+              <>
+              {/* Formulario de Registro */}
+              <form
+                onSubmit={handleRegistrarMisTickets}
+                className="rounded-lg border border-border-main bg-slate-50/70 p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-text-main">
+                    Registrar Nuevos Tickets
+                  </span>
+                  <div className="inline-flex rounded-lg border border-border-main bg-white p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setModoRegistroTickets('RANGO')}
+                      className={`px-3 py-1 text-xs font-semibold rounded-md ${
+                        modoRegistroTickets === 'RANGO'
+                          ? 'bg-primary text-white'
+                          : 'text-text-sec hover:text-text-main'
+                      }`}
+                    >
+                      Por Rango
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setModoRegistroTickets('INDIVIDUAL')}
+                      className={`px-3 py-1 text-xs font-semibold rounded-md ${
+                        modoRegistroTickets === 'INDIVIDUAL'
+                          ? 'bg-primary text-white'
+                          : 'text-text-sec hover:text-text-main'
+                      }`}
+                    >
+                      Individuales
+                    </button>
+                  </div>
+                </div>
+
+                {modoRegistroTickets === 'RANGO' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="label-field text-xs">Desde *</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={ticketRangoDesde}
+                        onChange={(e) => setTicketRangoDesde(e.target.value.replace(/\D+/g, ''))}
+                        placeholder="Ej: 001"
+                        className="input-field text-sm font-mono bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="label-field text-xs">Hasta *</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={ticketRangoHasta}
+                        onChange={(e) => setTicketRangoHasta(e.target.value.replace(/\D+/g, ''))}
+                        placeholder="Ej: 050"
+                        className="input-field text-sm font-mono bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="label-field text-xs">Prefijo (opcional)</label>
+                      <input
+                        type="text"
+                        maxLength={20}
+                        value={ticketRangoPrefijo}
+                        onChange={(e) =>
+                          setTicketRangoPrefijo(e.target.value.replace(/[^A-Za-z0-9-]/g, ''))
+                        }
+                        placeholder="Ej: T-"
+                        className="input-field text-sm font-mono bg-white"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="label-field text-xs">
+                      Números de Ticket (separados por coma, espacio o salto de línea)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={ticketsIndividualesTexto}
+                      onChange={(e) => setTicketsIndividualesTexto(e.target.value)}
+                      placeholder="Ej: 105, 108, 112"
+                      className="input-field text-sm font-mono bg-white"
+                    />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="text-[11px]">
+                    {validandoTicketsRegistro ? (
+                      <span className="text-text-sec">Verificando si los tickets ya están en uso...</span>
+                    ) : validacionTicketsRegistro ? (
+                      <span
+                        className={
+                          validacionTicketsRegistro.disponible
+                            ? 'text-success font-semibold'
+                            : 'text-error font-semibold'
+                        }
+                      >
+                        {validacionTicketsRegistro.mensaje}
+                      </span>
+                    ) : (
+                      <span className="text-text-sec">
+                        {modoRegistroTickets === 'RANGO'
+                          ? 'Se preserva el formato con ceros a la izquierda (ej. 001 a 050).'
+                          : 'Útil cuando necesita registrar números sueltos fuera del correlativo.'}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={
+                      guardandoTickets ||
+                      validandoTicketsRegistro ||
+                      (validacionTicketsRegistro !== null && !validacionTicketsRegistro.disponible)
+                    }
+                    className="btn-primary text-xs px-4 py-2 disabled:opacity-50"
+                  >
+                    {guardandoTickets ? 'Registrando...' : 'Registrar Tickets'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Lista de Rangos / Unitarios Registrados (sin detalle individual ni edición para operador) */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-text-main uppercase tracking-wide">
+                    Rangos y Unitarios Registrados ({misTickets?.lotes?.length ?? 0})
+                  </span>
+                  <span className="text-[11px] text-text-sec">
+                    Solo eliminables si ningún ticket del rango fue utilizado
+                  </span>
+                </div>
+
+                <div className="border border-border-main rounded-lg overflow-hidden">
+                  <div className="max-h-64 overflow-y-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead className="bg-slate-50 border-b border-border-main sticky top-0">
+                        <tr>
+                          <th className="px-3 py-2 font-semibold text-text-sec">Tipo</th>
+                          <th className="px-3 py-2 font-semibold text-text-sec">Rango / Ticket</th>
+                          <th className="px-3 py-2 font-semibold text-text-sec">Cantidad</th>
+                          <th className="px-3 py-2 font-semibold text-text-sec">Estado</th>
+                          <th className="px-3 py-2 font-semibold text-text-sec text-right">Acción</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border-main bg-white">
+                        {!misTickets?.lotes || misTickets.lotes.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="px-3 py-6 text-center text-text-sec">
+                              No tiene rangos ni tickets registrados todavía.
+                            </td>
+                          </tr>
+                        ) : (
+                          misTickets.lotes.map((l) => (
+                            <tr key={l.loteUid} className="hover:bg-slate-50/60">
+                              <td className="px-3 py-2">
+                                <span
+                                  className={`inline-flex px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                    l.loteTipo === 'RANGO'
+                                      ? 'bg-slate-100 text-text-main'
+                                      : 'bg-blue-50 text-blue-800'
+                                  }`}
+                                >
+                                  {l.loteTipo === 'RANGO' ? 'Rango' : 'Unitario'}
+                                </span>
+                              </td>
+                              <td className="px-3 py-2 font-mono font-semibold text-text-main">
+                                {l.etiqueta}
+                              </td>
+                              <td className="px-3 py-2 text-text-sec">
+                                {l.total} ticket(s) ({l.disponibles} disp.)
+                              </td>
+                              <td className="px-3 py-2">
+                                {l.usados === 0 ? (
+                                  <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-green-100 text-success">
+                                    Sin usar
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-200 text-text-sec">
+                                    {l.usados} en uso
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center justify-end gap-2">
+                                  {esAdminMultiSede && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setTabModalTickets('ADMIN');
+                                        void cargarAdminTickets();
+                                      }}
+                                      className="text-xs font-semibold text-[#8f0404] hover:underline"
+                                    >
+                                      Administrar / Editar
+                                    </button>
+                                  )}
+                                  {l.puedeEliminar ? (
+                                    <button
+                                      type="button"
+                                      disabled={procesandoLoteUid === l.loteUid}
+                                      onClick={() => handleEliminarLoteTickets(l.loteUid, l.etiqueta)}
+                                      className="text-xs font-semibold text-error hover:underline disabled:opacity-50"
+                                    >
+                                      {procesandoLoteUid === l.loteUid ? 'Eliminando...' : 'Eliminar'}
+                                    </button>
+                                  ) : (
+                                    <span className="text-[11px] text-text-sec italic">
+                                      En uso (no eliminable)
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+              </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal centrado en medio de la pantalla: Aviso de Sin Internet */}
+      {mostrarModalSinConexion && (
+        <div
+          className="fixed inset-0 z-[80] bg-black/65 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Sin conexión a internet"
+        >
+          <div className="bg-white rounded-xl border-2 border-[#8f0404] max-w-lg w-full shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 bg-[#8f0404] text-white flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-bold tracking-tight">SIN CONEXIÓN A INTERNET</h3>
+                <p className="text-xs text-white/90 mt-0.5">
+                  Se requiere conexión a internet para continuar
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMostrarModalSinConexion(false)}
+                className="text-white/90 hover:text-white text-xl font-bold px-2"
+                aria-label="Cerrar"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="p-6 text-center space-y-3 text-text-main">
+              <div className="p-4 rounded-lg bg-red-50 border border-red-200 text-red-950 text-sm leading-relaxed">
+                <p className="font-bold text-base mb-1">
+                  Necesita conexión a internet
+                </p>
+                <p className="text-xs sm:text-sm">
+                  No tiene acceso a internet en este momento. Por favor verifique su conexión de red e intente nuevamente.
+                </p>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 bg-slate-50 border-t border-border-main flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => setMostrarModalSinConexion(false)}
+                className="btn-primary text-sm px-6 py-2"
+              >
+                Entendido
+              </button>
             </div>
           </div>
         </div>

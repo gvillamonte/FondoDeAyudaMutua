@@ -303,23 +303,119 @@ export class AlmacenService {
     const sortDir = query.sortDir || 'DESC';
     const search = query.search?.trim() || null;
     const categoriaId = query.categoriaId ?? null;
+    const almacenId = query.almacenId ?? null;
     const usaStockParam =
       query.usaStock === 'SI' ? 1 : query.usaStock === 'NO' ? 0 : null;
 
     try {
-      const rows = await this.prisma.$queryRaw<any[]>(
-        Prisma.sql`EXEC dbo.sp_almacen_listar_productos
-          @search = ${search},
-          @categoria_id = ${categoriaId},
-          @estado = ${estado},
-          @usa_stock = ${usaStockParam},
-          @page = ${page},
-          @limit = ${limit},
-          @sort_by = ${sortBy},
-          @sort_dir = ${sortDir}`,
-      );
+      const offset = (page - 1) * limit;
+      const dirSql = sortDir === 'ASC' ? 'ASC' : 'DESC';
+      const orderColMap: Record<string, string> = {
+        codigo: 'p.codigo',
+        nombre: 'p.nombre',
+        categoria: 'c.nombre',
+        activo: 'p.activo',
+      };
+      const orderCol = orderColMap[sortBy] || 'p.created_at';
+      const orderBySql = Prisma.raw(`${orderCol} ${dirSql}, p.id DESC`);
+
+      const rows = almacenId
+        ? await this.prisma.$queryRaw<any[]>(
+            Prisma.sql`SELECT
+                p.id,
+                p.codigo,
+                p.codigo_barras,
+                p.nombre,
+                p.descripcion,
+                p.categoria_id,
+                c.codigo AS categoria_codigo,
+                c.nombre AS categoria_nombre,
+                p.unidad_base_id,
+                ub.codigo_sunat AS unidad_base_codigo,
+                ub.nombre AS unidad_base_nombre,
+                ub.abreviatura AS unidad_base_abreviatura,
+                p.usa_stock,
+                p.stock_minimo,
+                ISNULL(s.stock_actual, 0) AS stock_actual_total,
+                p.activo,
+                p.motivo_baja,
+                p.fecha_baja,
+                p.created_at,
+                p.updated_at,
+                ISNULL(ru.total_unidades, 1) AS total_unidades,
+                ru.unidad_compra_codigo,
+                ru.unidad_compra_abreviatura,
+                ru.unidad_compra_nombre,
+                ru.unidad_compra_factor,
+                ru.unidad_venta_codigo,
+                ru.unidad_venta_abreviatura,
+                ru.unidad_venta_nombre,
+                ru.unidad_venta_factor,
+                COUNT(1) OVER() AS total_registros
+              FROM dbo.almacen_productos p
+              INNER JOIN dbo.almacen_stock s ON s.producto_id = p.id AND s.almacen_id = ${almacenId}
+              INNER JOIN dbo.almacen_categorias c ON c.id = p.categoria_id
+              INNER JOIN dbo.sunat_unidades_medida ub ON ub.id = p.unidad_base_id
+              OUTER APPLY dbo.fn_almacen_resumen_unidades_producto(p.id) ru
+              WHERE 1 = 1
+                ${categoriaId !== null ? Prisma.sql`AND p.categoria_id = ${categoriaId}` : Prisma.empty}
+                ${usaStockParam !== null ? Prisma.sql`AND p.usa_stock = ${usaStockParam}` : Prisma.empty}
+                ${
+                  estado === 'ACTIVO'
+                    ? Prisma.sql`AND p.activo = 1`
+                    : estado === 'INACTIVO'
+                      ? Prisma.sql`AND p.activo = 0`
+                      : Prisma.empty
+                }
+                ${
+                  search
+                    ? Prisma.sql`AND (
+                        p.codigo LIKE N'%' + ${search} + N'%'
+                        OR p.codigo_barras LIKE N'%' + ${search} + N'%'
+                        OR p.nombre LIKE N'%' + ${search} + N'%'
+                        OR c.nombre LIKE N'%' + ${search} + N'%'
+                      )`
+                    : Prisma.empty
+                }
+              ORDER BY ${orderBySql}
+              OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`,
+          )
+        : await this.prisma.$queryRaw<any[]>(
+            Prisma.sql`EXEC dbo.sp_almacen_listar_productos
+              @search = ${search},
+              @categoria_id = ${categoriaId},
+              @estado = ${estado},
+              @usa_stock = ${usaStockParam},
+              @page = ${page},
+              @limit = ${limit},
+              @sort_by = ${sortBy},
+              @sort_dir = ${sortDir}`,
+          );
 
       const total = rows.length > 0 ? this.toNum(rows[0].total_registros, 0) : 0;
+
+      // Fallback si el SP aún no retorna stock_actual_total en algún entorno
+      const stockMap: Record<number, number> = {};
+      if (
+        rows.length > 0 &&
+        rows[0].stock_actual_total === undefined &&
+        this.prisma.almacenStock?.groupBy
+      ) {
+        const productIds = rows
+          .map((r) => this.toNum(r.id))
+          .filter((id) => id > 0);
+        if (productIds.length > 0) {
+          const stockRows = await this.prisma.almacenStock.groupBy({
+            by: ['productoId'],
+            where: { productoId: { in: productIds } },
+            _sum: { stockActual: true },
+          });
+          for (const sr of stockRows) {
+            stockMap[sr.productoId] = this.toNum(sr._sum?.stockActual, 0);
+          }
+        }
+      }
+
       const items = rows.map((r) => ({
         id: this.toNum(r.id),
         codigo: String(r.codigo || ''),
@@ -335,6 +431,10 @@ export class AlmacenService {
         unidadBaseAbreviatura: String(r.unidad_base_abreviatura || ''),
         usaStock: r.usa_stock === undefined ? true : this.toBool(r.usa_stock),
         stockMinimo: this.toNum(r.stock_minimo, 0),
+        stockActualTotal:
+          r.stock_actual_total !== undefined
+            ? this.toNum(r.stock_actual_total, 0)
+            : (stockMap[this.toNum(r.id)] ?? 0),
         activo: this.toBool(r.activo),
         motivoBaja: r.motivo_baja ?? null,
         fechaBaja: r.fecha_baja ? new Date(r.fecha_baja).toISOString() : null,

@@ -137,8 +137,72 @@ export class UsuariosService {
       }),
     ]);
 
+    const userIds = usuarios.map((u) => u.id);
+    const ticketsPorUsuario = new Map<
+      number,
+      {
+        total: number;
+        disponibles: number;
+        usados: number;
+        bloqueados: number;
+        primero: string | null;
+        ultimo: string | null;
+      }
+    >();
+
+    if (userIds.length > 0) {
+      try {
+        const idsCsv = userIds.join(',');
+        const ticketRows = await this.prisma.$queryRawUnsafe<any[]>(`
+          SELECT
+            t.usuario_id,
+            COUNT(*) AS total,
+            SUM(CASE WHEN t.estado = 'DISPONIBLE' THEN 1 ELSE 0 END) AS disponibles,
+            SUM(CASE WHEN t.estado = 'USADO' THEN 1 ELSE 0 END) AS usados,
+            SUM(CASE WHEN t.estado = 'BLOQUEADO' THEN 1 ELSE 0 END) AS bloqueados,
+            (
+              SELECT TOP 1 t1.numero_ticket
+              FROM dbo.distintivo_usuario_tickets t1
+              WHERE t1.usuario_id = t.usuario_id
+              ORDER BY ISNULL(t1.numero_orden, 9223372036854775807) ASC, t1.id ASC
+            ) AS primero,
+            (
+              SELECT TOP 1 t2.numero_ticket
+              FROM dbo.distintivo_usuario_tickets t2
+              WHERE t2.usuario_id = t.usuario_id
+              ORDER BY ISNULL(t2.numero_orden, -1) DESC, t2.id DESC
+            ) AS ultimo
+          FROM dbo.distintivo_usuario_tickets t
+          WHERE t.usuario_id IN (${idsCsv})
+          GROUP BY t.usuario_id
+        `);
+        for (const row of ticketRows || []) {
+          ticketsPorUsuario.set(Number(row.usuario_id), {
+            total: Number(row.total || 0),
+            disponibles: Number(row.disponibles || 0),
+            usados: Number(row.usados || 0),
+            bloqueados: Number(row.bloqueados || 0),
+            primero: row.primero ? String(row.primero) : null,
+            ultimo: row.ultimo ? String(row.ultimo) : null,
+          });
+        }
+      } catch {
+        // Si aún no existe la tabla en algún entorno, continuar sin fallar
+      }
+    }
+
     return {
-      data: usuarios.map((u) => this.sanitizeUser(u)),
+      data: usuarios.map((u) => ({
+        ...this.sanitizeUser(u),
+        ticketsResumen: ticketsPorUsuario.get(u.id) || {
+          total: 0,
+          disponibles: 0,
+          usados: 0,
+          bloqueados: 0,
+          primero: null,
+          ultimo: null,
+        },
+      })),
       meta: {
         total,
         page,
@@ -549,6 +613,25 @@ export class UsuariosService {
 
     if (usuario.username === 'admin') {
       throw new BadRequestException('No se puede eliminar al administrador principal');
+    }
+
+    // No permitir eliminar usuarios que ya tienen tickets en uso (USADO)
+    let ticketsUsadosCount = 0;
+    try {
+      const tktRows = await this.prisma.$queryRaw<any[]>`
+        SELECT SUM(CASE WHEN estado = 'USADO' THEN 1 ELSE 0 END) AS usados
+        FROM dbo.distintivo_usuario_tickets
+        WHERE usuario_id = ${numericId}
+      `;
+      ticketsUsadosCount = Number(tktRows?.[0]?.usados || 0);
+    } catch {
+      ticketsUsadosCount = 0;
+    }
+
+    if (ticketsUsadosCount > 0) {
+      throw new ConflictException(
+        `No se puede eliminar al usuario '${usuario.username}' porque ya tiene ${ticketsUsadosCount} ticket(s) en uso.`,
+      );
     }
 
     // Verificar también movimientos en auditoría, distintivos y almacén

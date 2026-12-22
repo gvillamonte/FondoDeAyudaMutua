@@ -461,6 +461,15 @@ export default function UsuariosPage() {
             </svg>
             Roles y Permisos ({roles.length})
           </Link>
+          <Link
+            href="/dashboard/usuarios/tickets"
+            className="pb-3 text-sm font-semibold transition-colors border-b-2 border-transparent text-[#64748B] hover:text-[#1E293B] flex items-center gap-2"
+          >
+            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 00-2 2v3a2 2 0 110 4v3a2 2 0 002 2h14a2 2 0 002-2v-3a2 2 0 110-4V7a2 2 0 00-2-2H5z" />
+            </svg>
+            Detalle de Tickets (Disponibles / En Uso)
+          </Link>
         </div>
       </div>
 
@@ -566,6 +575,7 @@ export default function UsuariosPage() {
                     <th className="px-6 py-3.5">Correo Electrónico</th>
                     <th className="px-6 py-3.5">Rol Asignado</th>
                     <th className="px-6 py-3.5">Sede / Local</th>
+                    <th className="px-6 py-3.5">Tickets Asignados</th>
                     <th className="px-6 py-3.5">Estado</th>
                     <th className="px-6 py-3.5">Último Acceso</th>
                     <th className="px-6 py-3.5 text-right">Acciones</th>
@@ -574,7 +584,7 @@ export default function UsuariosPage() {
                 <tbody className="divide-y divide-[#E2E8F0]">
                   {loading ? (
                     <tr>
-                      <td colSpan={7} className="px-6 py-10 text-center text-[#64748B]">
+                      <td colSpan={8} className="px-6 py-10 text-center text-[#64748B]">
                         <div className="flex items-center justify-center gap-2">
                           <svg className="animate-spin w-5 h-5 text-[#8f0404]" viewBox="0 0 24 24" fill="none">
                             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
@@ -586,7 +596,7 @@ export default function UsuariosPage() {
                     </tr>
                   ) : loadError ? (
                     <tr>
-                      <td colSpan={7} className="px-6 py-10 text-center">
+                      <td colSpan={8} className="px-6 py-10 text-center">
                         <div className="max-w-md mx-auto space-y-3">
                           <p className="text-sm font-medium text-[#DC2626]">{loadError}</p>
                           <button
@@ -605,7 +615,7 @@ export default function UsuariosPage() {
                     </tr>
                   ) : usuarios.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-6 py-10 text-center text-[#64748B]">
+                      <td colSpan={8} className="px-6 py-10 text-center text-[#64748B]">
                         No se encontraron usuarios registrados con los criterios seleccionados.
                       </td>
                     </tr>
@@ -640,6 +650,40 @@ export default function UsuariosPage() {
                             <span className="inline-flex items-center px-2.5 py-0.5 rounded text-xs font-medium bg-slate-50 text-[#64748B] border border-dashed border-[#CBD5E1]">
                               Todas las sedes
                             </span>
+                          )}
+                        </td>
+                        <td className="px-6 py-4">
+                          {u.ticketsResumen && u.ticketsResumen.total > 0 ? (
+                            <div className="space-y-1">
+                              <div className="text-xs font-mono font-semibold text-[#1E293B]">
+                                {u.ticketsResumen.primero === u.ticketsResumen.ultimo
+                                  ? `#${u.ticketsResumen.primero}`
+                                  : `#${u.ticketsResumen.primero} – #${u.ticketsResumen.ultimo}`}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-semibold bg-green-50 text-[#16A34A] border border-green-200">
+                                  {u.ticketsResumen.disponibles} disp.
+                                </span>
+                                {u.ticketsResumen.usados > 0 && (
+                                  <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-[#1E293B] border border-[#CBD5E1]">
+                                    {u.ticketsResumen.usados} en uso
+                                  </span>
+                                )}
+                                {u.ticketsResumen.bloqueados > 0 && (
+                                  <span className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-50 text-[#D97706] border border-amber-200">
+                                    {u.ticketsResumen.bloqueados} bloq.
+                                  </span>
+                                )}
+                              </div>
+                              <Link
+                                href={`/dashboard/usuarios/tickets?usuarioId=${u.id}`}
+                                className="inline-block text-[11px] font-semibold text-[#8f0404] hover:underline"
+                              >
+                                Ver detalle →
+                              </Link>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-[#64748B]">Sin tickets</span>
                           )}
                         </td>
                         <td className="px-6 py-4">
@@ -699,11 +743,21 @@ export default function UsuariosPage() {
                             {u.username !== 'admin' && (
                               <button
                                 onClick={() => {
+                                  if ((u.ticketsResumen?.usados ?? 0) > 0) return;
                                   setUserToDelete(u);
                                   setShowDeleteUserModal(true);
                                 }}
-                                title="Eliminar / Dar de Baja"
-                                className="p-1.5 text-[#64748B] hover:text-[#DC2626] hover:bg-red-50 rounded transition-colors"
+                                disabled={(u.ticketsResumen?.usados ?? 0) > 0}
+                                title={
+                                  (u.ticketsResumen?.usados ?? 0) > 0
+                                    ? `No se puede eliminar: tiene ${u.ticketsResumen?.usados} ticket(s) ya en uso`
+                                    : 'Eliminar / Dar de Baja'
+                                }
+                                className={`p-1.5 rounded transition-colors ${
+                                  (u.ticketsResumen?.usados ?? 0) > 0
+                                    ? 'text-slate-300 cursor-not-allowed'
+                                    : 'text-[#64748B] hover:text-[#DC2626] hover:bg-red-50'
+                                }`}
                               >
                                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />

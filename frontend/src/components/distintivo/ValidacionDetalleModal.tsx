@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
+import api from '@/lib/api';
 import type { ValidacionDistintivoResult } from '@/types/distintivo';
 
 interface ValidacionDetalleModalProps {
@@ -22,16 +23,30 @@ export function ValidacionDetalleModal({
   enviandoWhatsapp = false,
   onClose,
 }: ValidacionDetalleModalProps) {
+  const [mostrarSubDetalle, setMostrarSubDetalle] = useState(false);
+  const [cargandoDetalle, setCargandoDetalle] = useState(false);
+  const [detalleEntrega, setDetalleEntrega] = useState<any | null>(null);
+  const [errorDetalle, setErrorDetalle] = useState<string | null>(null);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setMostrarSubDetalle(false);
+      setDetalleEntrega(null);
+      setErrorDetalle(null);
+      return;
+    }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onClose();
+        if (mostrarSubDetalle) {
+          setMostrarSubDetalle(false);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  }, [open, mostrarSubDetalle, onClose]);
 
   if (!open || !validacion) return null;
 
@@ -50,6 +65,26 @@ export function ValidacionDetalleModal({
       dateStyle: 'medium',
       timeStyle: 'short',
     });
+  };
+
+  const handleAbrirSubDetalle = async () => {
+    setMostrarSubDetalle(true);
+    setErrorDetalle(null);
+    if (entregaPrevia?.entregaId && !detalleEntrega) {
+      setCargandoDetalle(true);
+      try {
+        const res = await api.get(`/distintivo/entregas/${entregaPrevia.entregaId}`);
+        setDetalleEntrega(res.data?.data || null);
+      } catch (err: any) {
+        setErrorDetalle(
+          err?.response?.data?.error ||
+            err?.response?.data?.message ||
+            'No se pudo cargar el detalle completo de la entrega.',
+        );
+      } finally {
+        setCargandoDetalle(false);
+      }
+    }
   };
 
   return (
@@ -441,12 +476,186 @@ export function ValidacionDetalleModal({
                 Ver PDF
               </a>
             )}
+            <button
+              type="button"
+              onClick={handleAbrirSubDetalle}
+              className="btn-primary text-sm"
+            >
+              Ver Detalle
+            </button>
           </div>
           <button type="button" onClick={onClose} className="btn-secondary text-sm">
             Cerrar
           </button>
         </div>
       </div>
+
+      {/* Sub-popup: Detalle Completo (Entrega realizada o Ficha de Validación) */}
+      {mostrarSubDetalle && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setMostrarSubDetalle(false)}
+        >
+          <div
+            className="bg-white rounded-lg border border-border-main max-w-2xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#8f0404] text-white px-5 py-3 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold">
+                  {esYaEntregado ? 'Detalle Completo de la Entrega' : 'Detalle Completo del Colegiado y Validación'}
+                </h3>
+                <p className="text-xs text-white/85">
+                  CIP {colegiado.cip} • {colegiado.nombreCompleto}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMostrarSubDetalle(false)}
+                className="w-7 h-7 rounded border border-white/30 hover:bg-white/15 flex items-center justify-center text-xs font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              {cargandoDetalle ? (
+                <p className="text-center text-text-sec py-6">Cargando detalle...</p>
+              ) : errorDetalle ? (
+                <div className="p-3 rounded border border-error bg-red-50 text-error font-medium">
+                  {errorDetalle}
+                </div>
+              ) : esYaEntregado && detalleEntrega ? (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 border border-border-main rounded-lg p-3">
+                    <div>
+                      <span className="text-text-sec block">Código Entrega</span>
+                      <strong className="font-mono text-primary">{detalleEntrega.codigo}</strong>
+                    </div>
+                    <div>
+                      <span className="text-text-sec block">N° Ticket / Vale</span>
+                      <strong className="font-mono">{detalleEntrega.numeroVale || '—'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-text-sec block">N° Padrón</span>
+                      <strong className="font-mono">{detalleEntrega.numeroPadron || '—'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-text-sec block">Fecha y Hora</span>
+                      <strong>{formatFechaHoraPe(detalleEntrega.fechaEntrega)}</strong>
+                    </div>
+                    <div>
+                      <span className="text-text-sec block">Entregado por</span>
+                      <strong>{detalleEntrega.entregadoPorNombre || '—'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-text-sec block">Modalidad</span>
+                      <strong>{detalleEntrega.tipoEntrega === 'TERCERO' ? 'Tercero (Carta Poder)' : 'Titular'}</strong>
+                    </div>
+                  </div>
+
+                  {detalleEntrega.observaciones && (
+                    <div className="p-3 rounded border border-border-main bg-white">
+                      <span className="text-text-sec block font-semibold mb-0.5">Observaciones</span>
+                      <p className="text-text-main">{detalleEntrega.observaciones}</p>
+                    </div>
+                  )}
+
+                  {(detalleEntrega.huellaPngBase64 || detalleEntrega.firmaBase64) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {detalleEntrega.huellaPngBase64 && (
+                        <div className="border border-border-main rounded-lg p-3 text-center">
+                          <p className="font-semibold text-text-main mb-2">Huella Digital</p>
+                          <img
+                            src={
+                              String(detalleEntrega.huellaPngBase64).startsWith('data:')
+                                ? detalleEntrega.huellaPngBase64
+                                : `data:image/png;base64,${detalleEntrega.huellaPngBase64}`
+                            }
+                            alt="Huella digital"
+                            className="h-28 mx-auto object-contain border border-border-main rounded bg-white p-1"
+                          />
+                        </div>
+                      )}
+                      {detalleEntrega.firmaBase64 && (
+                        <div className="border border-border-main rounded-lg p-3 text-center">
+                          <p className="font-semibold text-text-main mb-2">Firma Digital</p>
+                          <img
+                            src={
+                              String(detalleEntrega.firmaBase64).startsWith('data:')
+                                ? detalleEntrega.firmaBase64
+                                : `data:image/png;base64,${detalleEntrega.firmaBase64}`
+                            }
+                            alt="Firma digital"
+                            className="h-28 mx-auto object-contain border border-border-main rounded bg-white p-1"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 bg-slate-50 border border-border-main rounded-lg p-3">
+                    <div>
+                      <span className="text-text-sec block">DNI</span>
+                      <strong className="font-mono">{colegiado.dni}</strong>
+                    </div>
+                    <div>
+                      <span className="text-text-sec block">N° CIP</span>
+                      <strong className="font-mono">{colegiado.cip}</strong>
+                    </div>
+                    <div>
+                      <span className="text-text-sec block">Condición</span>
+                      <strong>{colegiado.tipoAsociado} ({colegiado.estadoColegiado})</strong>
+                    </div>
+                    <div>
+                      <span className="text-text-sec block">Capítulo</span>
+                      <strong>{colegiado.capitulo || '—'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-text-sec block">Fecha Incorporación</span>
+                      <strong className="font-mono">{colegiado.fechaIngreso || 'Sin registro'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-text-sec block">Último Pago</span>
+                      <strong className="font-mono">{colegiado.fechaUltimoPago || 'Sin registro'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-text-sec block">Habilitado Hasta</span>
+                      <strong className="font-mono">{colegiado.fechaHabilitado || '—'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-text-sec block">Correo</span>
+                      <strong className="break-all">{colegiado.email || 'Sin registro'}</strong>
+                    </div>
+                    <div>
+                      <span className="text-text-sec block">Celular</span>
+                      <strong className="font-mono">{colegiado.celular || 'Sin registro'}</strong>
+                    </div>
+                  </div>
+                  <div className="p-3 rounded border border-border-main bg-white">
+                    <span className="text-text-sec block font-semibold mb-0.5">Observación del Padrón</span>
+                    <p className="text-text-main">{colegiado.observacionPadron || 'Ninguna'}</p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3 border-t border-border-main bg-slate-50 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setMostrarSubDetalle(false)}
+                className="btn-secondary text-xs"
+              >
+                Cerrar Detalle
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

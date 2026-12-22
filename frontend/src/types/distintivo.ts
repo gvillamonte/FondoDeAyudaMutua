@@ -42,6 +42,9 @@ export interface DistintivoLocalCatalogo {
   almacenActivo: boolean | null;
   huelleroActivo?: boolean;
   firmaActiva?: boolean;
+  padronActivo?: boolean;
+  ticketsAutoActivo?: boolean;
+  regularizarTerceroActivo?: boolean;
 }
 
 export interface ControlLocalDistintivo {
@@ -356,6 +359,7 @@ export interface ReporteDistintivoItem {
   tieneCartaPoder?: boolean;
   tieneDniColegiado?: boolean;
   tieneDniTercero?: boolean;
+  regularizacionTerceroHabilitada?: boolean;
   cartaPoderNombre?: string | null;
   dniColegiadoNombre?: string | null;
   dniTerceroNombre?: string | null;
@@ -418,6 +422,8 @@ export interface ReporteDistintivoResponse {
     totalVitalicios: number;
     totalEmailEnviados: number;
     totalWhatsappEnviados: number;
+    totalConCartaPoder: number;
+    totalSinCartaPoder: number;
   };
   pagination: {
     total: number;

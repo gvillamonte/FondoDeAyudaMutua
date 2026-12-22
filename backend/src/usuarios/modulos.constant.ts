@@ -161,6 +161,7 @@ export const MODULOS_SISTEMA: ModuloSistema[] = [
     categoria: 'SISTEMA',
     submodulos: [
       { id: 'usuarios', nombre: 'Usuarios', ruta: '/dashboard/usuarios', descripcion: 'Gestión y cuentas de acceso de usuarios' },
+      { id: 'usuarios/tickets', nombre: 'Detalle de Tickets', ruta: '/dashboard/usuarios/tickets', descripcion: 'Detalle de tickets asignados por usuario: disponibles, en uso y bloqueados' },
       { id: 'roles', nombre: 'Roles y Permisos', ruta: '/dashboard/roles', descripcion: 'Creación y asignación modular de roles' },
     ],
   },

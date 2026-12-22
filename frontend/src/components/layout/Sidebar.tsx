@@ -147,6 +147,7 @@ const menuItems: MenuItem[] = [
     children: [
       { label: 'Validar y Entregar', href: '/dashboard/distintivo' },
       { label: 'Entregas Realizadas', href: '/dashboard/distintivo/entregas' },
+      { label: 'Detalle de Tickets', href: '/dashboard/usuarios/tickets' },
     ],
   },
   {
@@ -179,7 +180,7 @@ const menuItems: MenuItem[] = [
       { label: 'Memorándums', href: '/dashboard/configuraciones/memorandos' },
       { label: 'Cartas', href: '/dashboard/configuraciones/cartas' },
       { label: 'Locales', href: '/dashboard/configuraciones/locales' },
-      { label: 'Huellero y Firma por Sede', href: '/dashboard/configuraciones/huellero' },
+      { label: 'Huellero, Firma y Padrón por Sede', href: '/dashboard/configuraciones/huellero' },
     ],
   },
   {
@@ -192,6 +193,7 @@ const menuItems: MenuItem[] = [
     ),
     children: [
       { label: 'Usuarios', href: '/dashboard/usuarios' },
+      { label: 'Detalle de Tickets', href: '/dashboard/usuarios/tickets' },
       { label: 'Roles y Permisos', href: '/dashboard/roles' },
     ],
   },

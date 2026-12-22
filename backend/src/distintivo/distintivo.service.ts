@@ -262,6 +262,17 @@ export class DistintivoService {
     return val === true || val === 1 || val === '1' || val === 'true';
   }
 
+  /**
+   * SQL Server almacena DATETIME2 con GETDATE() en hora local de Perú (UTC-5) sin zona horaria,
+   * pero Prisma lo entrega etiquetado como UTC ('Z'). Re-etiquetamos '-05:00' para preservar la hora real.
+   */
+  private toLimaIso(val: Date | string | null | undefined): string {
+    if (!val) return new Date().toISOString();
+    const d = val instanceof Date ? val : new Date(val);
+    if (Number.isNaN(d.getTime())) return String(val);
+    return d.toISOString().replace('Z', '-05:00');
+  }
+
   private parseJsonSafe(raw: any, fallback: any = null) {
     if (!raw || typeof raw !== 'string') return fallback;
     try {
@@ -471,6 +482,9 @@ export class DistintivoService {
               l.almacen_id AS almacenId,
               ISNULL(l.huellero_activo, 1) AS huelleroActivo,
               ISNULL(l.firma_activa, 1) AS firmaActiva,
+              ISNULL(l.padron_activo, 0) AS padronActivo,
+              ISNULL(l.tickets_auto_activo, 0) AS ticketsAutoActivo,
+              ISNULL(l.regularizar_tercero_activo, 0) AS regularizarTerceroActivo,
               a.codigo AS almacenCodigo,
               a.nombre AS almacenNombre,
               a.activo AS almacenActivo
@@ -529,6 +543,9 @@ export class DistintivoService {
         almacenActivo: l.almacenActivo !== null && l.almacenActivo !== undefined ? this.toBool(l.almacenActivo) : null,
         huelleroActivo: l.huelleroActivo !== null && l.huelleroActivo !== undefined ? this.toBool(l.huelleroActivo) : true,
         firmaActiva: l.firmaActiva !== null && l.firmaActiva !== undefined ? this.toBool(l.firmaActiva) : true,
+        padronActivo: l.padronActivo !== null && l.padronActivo !== undefined ? this.toBool(l.padronActivo) : false,
+        ticketsAutoActivo: l.ticketsAutoActivo !== null && l.ticketsAutoActivo !== undefined ? this.toBool(l.ticketsAutoActivo) : false,
+        regularizarTerceroActivo: l.regularizarTerceroActivo !== null && l.regularizarTerceroActivo !== undefined ? this.toBool(l.regularizarTerceroActivo) : false,
       })),
       almacenes: almacenesRows.map((a) => ({
         id: this.toNum(a.id),
@@ -1246,42 +1263,48 @@ export class DistintivoService {
       }
     }
 
-    // 8. Contacto: celular válido obligatorio para WhatsApp; si falta correo, se advierte pero NO bloquea el guardado
+    // 8. Contacto: si falta correo y/o celular, se emite alerta informativa pero NO bloquea el guardado
     const emailValido = EMAIL_REGEX.test(emailRaw);
     const celNormalizado = this.normalizarCelularPeru(celularRaw);
-    if (!emailValido) {
+    if (!emailValido && !celNormalizado) {
       alertas.push({
-        codigo: 'CORREO_NO_REGISTRADO',
+        codigo: 'CONTACTO_INCOMPLETO',
         severidad: 'INFO',
-        titulo: 'Sin correo electrónico válido registrado',
+        titulo: 'Sin correo electrónico ni número de celular válido registrado',
         descripcion:
-          'El colegiado no registra un correo electrónico válido. Se podrá guardar la entrega en la base de datos, pero no se enviará la constancia por correo.',
-        datos: { emailRegistrado: emailRaw || null },
-      });
-    }
-    if (!celNormalizado && !esVitalicio) {
-      pushBloqueo(
-        'CONTACTO_INCOMPLETO',
-        'CONTACTO_INCOMPLETO',
-        'Número de celular obligatorio incompleto',
-        'El colegiado no cuenta con un número de celular válido para WhatsApp en su ficha. Debe actualizar su celular antes de proceder con la entrega.',
-        {
-          emailRegistrado: emailRaw || null,
-          celularRegistrado: celularRaw || null,
-        },
-      );
-    } else if (!celNormalizado && esVitalicio) {
-      alertas.push({
-        codigo: 'VITALICIO_SIN_CELULAR',
-        severidad: 'INFO',
-        titulo: 'Vitalicio sin celular válido registrado — Entrega permitida',
-        descripcion:
-          'El colegiado VITALICIO no registra un número de celular válido en su ficha. Igual puede proceder con la entrega (firma física en padrón).',
+          'El colegiado no registra correo electrónico ni celular válido en su ficha. Se permitirá guardar la entrega, pero no se enviarán notificaciones.',
         datos: {
           emailRegistrado: emailRaw || null,
           celularRegistrado: celularRaw || null,
         },
       });
+    } else {
+      if (!emailValido) {
+        alertas.push({
+          codigo: 'CORREO_NO_REGISTRADO',
+          severidad: 'INFO',
+          titulo: 'Sin correo electrónico válido registrado',
+          descripcion:
+            'El colegiado no registra un correo electrónico válido. Se podrá guardar la entrega en la base de datos, pero no se enviará la constancia por correo.',
+          datos: { emailRegistrado: emailRaw || null },
+        });
+      }
+      if (!celNormalizado) {
+        alertas.push({
+          codigo: esVitalicio ? 'VITALICIO_SIN_CELULAR' : 'CELULAR_NO_REGISTRADO',
+          severidad: 'INFO',
+          titulo: esVitalicio
+            ? 'Vitalicio sin celular válido registrado — Entrega permitida'
+            : 'Sin número de celular válido registrado — Entrega permitida',
+          descripcion: esVitalicio
+            ? 'El colegiado VITALICIO no registra un número de celular válido en su ficha. Igual puede proceder con la entrega (firma física en padrón).'
+            : 'El colegiado no registra un número de celular válido en su ficha. Se permitirá guardar la entrega, pero no se enviará constancia por WhatsApp.',
+          datos: {
+            emailRegistrado: emailRaw || null,
+            celularRegistrado: celularRaw || null,
+          },
+        });
+      }
     }
 
     // 9. Regla automática de Combo según Fecha de Incorporación al CIP:
@@ -1422,7 +1445,7 @@ export class DistintivoService {
         existe: Boolean(entregaPrevia),
         entregaId: entregaPrevia ? this.toNum(entregaPrevia.id) : null,
         codigo: entregaPrevia ? String(entregaPrevia.codigo) : null,
-        fechaEntrega: entregaPrevia ? new Date(entregaPrevia.fecha_entrega).toISOString() : null,
+        fechaEntrega: entregaPrevia ? this.toLimaIso(entregaPrevia.fecha_entrega) : null,
         entregadoPorNombre: entregaPrevia?.entregado_por_nombre || null,
         localNombre: entregaPrevia?.local_nombre || null,
         numeroVale: entregaPrevia?.numero_vale || null,
@@ -2339,7 +2362,11 @@ export class DistintivoService {
     return { disponible: true, numeroVale, mensaje: null };
   }
 
-  async validarNumeroPadronDisponible(numeroPadronRaw: string) {
+  async validarNumeroPadronDisponible(
+    numeroPadronRaw: string,
+    localIdParam?: number,
+    userId?: string,
+  ) {
     const numeroPadron = String(numeroPadronRaw || '').trim();
     if (!numeroPadron) {
       return { disponible: false, numeroPadron: '', mensaje: 'El N° de Padrón es obligatorio.' };
@@ -2351,20 +2378,33 @@ export class DistintivoService {
         mensaje: 'El N° de Padrón solo debe contener números.',
       };
     }
+
+    let localIdEfectivo: number | null =
+      localIdParam && Number.isInteger(localIdParam) && localIdParam > 0
+        ? localIdParam
+        : null;
+    if (userId) {
+      const alcance = await this.resolverAlcanceSedeUsuario(userId);
+      if (!alcance.esAdminMultiSede && alcance.localId !== null) {
+        localIdEfectivo = alcance.localId;
+      }
+    }
+
     const campana = await this.obtenerCampanaActiva();
     const rows = await this.prisma.$queryRaw<any[]>(
       Prisma.sql`SELECT TOP 1 codigo, cip, nombre_completo
         FROM dbo.distintivo_entregas
         WHERE campana_id = ${campana.id}
           AND numero_padron = ${numeroPadron}
-          AND estado = 'ENTREGADO'`,
+          AND estado = 'ENTREGADO'
+          ${localIdEfectivo !== null ? Prisma.sql`AND local_id = ${localIdEfectivo}` : Prisma.empty}`,
     );
     const existente = rows?.[0];
     if (existente) {
       return {
         disponible: false,
         numeroPadron,
-        mensaje: `El N° de Padrón "${numeroPadron}" ya fue registrado en la entrega ${existente.codigo} (${existente.nombre_completo}, CIP ${existente.cip}).`,
+        mensaje: `El N° de Padrón "${numeroPadron}" ya fue registrado en este local en la entrega ${existente.codigo} (${existente.nombre_completo}, CIP ${existente.cip}).`,
         entregaExistente: {
           codigo: String(existente.codigo),
           cip: String(existente.cip),
@@ -2412,9 +2452,22 @@ export class DistintivoService {
     ipAddress?: string,
     userAgent?: string,
   ) {
-    const rawVale = String(dto.numeroVale || '').trim();
-    if (!rawVale) {
-      throw new BadRequestException('El N° de Vale es obligatorio para registrar la entrega.');
+    let rawVale = String(dto.numeroVale || '').trim();
+    const usarTicketAutomatico = !rawVale;
+    if (usarTicketAutomatico) {
+      const dispRows = await this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT TOP 1 id, numero_ticket
+          FROM dbo.distintivo_usuario_tickets
+          WHERE usuario_id = TRY_CONVERT(INT, ${userId || null})
+            AND estado = 'DISPONIBLE'
+          ORDER BY ISNULL(numero_orden, 9223372036854775807) ASC, id ASC`,
+      );
+      if (!dispRows || dispRows.length === 0) {
+        throw new BadRequestException(
+          'El N° de Vale es obligatorio para registrar la entrega.',
+        );
+      }
+      rawVale = String(dispRows[0].numero_ticket || '').trim();
     }
     if (!/^[A-Za-z0-9-]+$/.test(rawVale)) {
       throw new BadRequestException('El N° de Vale solo debe contener letras, números o guiones.');
@@ -2505,15 +2558,21 @@ export class DistintivoService {
     const tieneEmailValidoEntrega = EMAIL_REGEX.test(emailDestinoEntrega);
     const celNorm = this.normalizarCelularPeru(val.celular_registrado);
     const esVitalicioEntrega = String(val.tipo_asociado || '').toUpperCase().includes('VITALICIO');
-    if (!celNorm && !esVitalicioEntrega) {
-      throw new BadRequestException('El colegiado no cuenta con un número de celular válido registrado.');
+    if (!tieneEmailValidoEntrega && !celNorm && String(dto.observaciones || '').trim().length < 5) {
+      throw new BadRequestException(
+        'El colegiado no registra correo electrónico ni teléfono válido. Debe ingresar una observación obligatoria (mínimo 5 caracteres) para guardar.',
+      );
     }
-    if (esVitalicioEntrega && !rawPadron) {
-      throw new BadRequestException('El N° de Padrón es obligatorio para colegiados Vitalicios.');
-    }
-    const numeroPadron = esVitalicioEntrega ? rawPadron : null;
+    let numeroPadron: string | null = esVitalicioEntrega ? rawPadron : null;
+    const opRolPadron = String(usuarioRows?.[0]?.rol || '').toUpperCase();
+    const opLocIdPadron =
+      usuarioRows?.[0]?.local_id !== null && usuarioRows?.[0]?.local_id !== undefined
+        ? this.toNum(usuarioRows[0].local_id)
+        : null;
+    const esAdminPadron = opRolPadron === 'ADMINISTRADOR' || opRolPadron === 'SUPER_ADMINISTRADOR';
+    const localIdPadronCheck = !esAdminPadron && opLocIdPadron ? opLocIdPadron : (dto.localId ?? null);
 
-    // Verificar que no exista entrega activa previa en la campaña, ni N° de Vale ni N° de Padrón repetido
+    // Verificar que no exista entrega activa previa en la campaña, ni N° de Vale ni N° de Padrón repetido (por local)
     const [dupRows, dupValeRows, dupPadronRows] = await Promise.all([
       this.prisma.$queryRaw<any[]>(
         Prisma.sql`SELECT TOP 1 codigo FROM dbo.distintivo_entregas
@@ -2532,7 +2591,8 @@ export class DistintivoService {
             Prisma.sql`SELECT TOP 1 codigo, cip, nombre_completo FROM dbo.distintivo_entregas
               WHERE campana_id = ${val.campana_id}
                 AND numero_padron = ${numeroPadron}
-                AND estado = 'ENTREGADO'`,
+                AND estado = 'ENTREGADO'
+                ${localIdPadronCheck !== null ? Prisma.sql`AND local_id = ${localIdPadronCheck}` : Prisma.empty}`,
           )
         : Promise.resolve([]),
     ]);
@@ -2718,12 +2778,14 @@ export class DistintivoService {
     let localNombreEfectivo: string | null = null;
     let almacenIdEfectivo: number | null = dto.almacenId ?? null;
     let huelleroActivoSede = true;
+    let padronActivoSede = false;
 
     if (localIdEfectivo) {
       const locRows = await this.prisma.$queryRaw<any[]>(
         Prisma.sql`SELECT TOP 1 id, nombre, almacen_id AS almacenId,
             ISNULL(huellero_activo, 1) AS huelleroActivo,
-            ISNULL(firma_activa, 1) AS firmaActiva
+            ISNULL(firma_activa, 1) AS firmaActiva,
+            ISNULL(padron_activo, 0) AS padronActivo
           FROM dbo.locales
           WHERE id = ${localIdEfectivo} AND activo = 1`,
       );
@@ -2735,6 +2797,9 @@ export class DistintivoService {
       huelleroActivoSede = locRow.huelleroActivo !== null && locRow.huelleroActivo !== undefined
         ? this.toBool(locRow.huelleroActivo)
         : true;
+      padronActivoSede = locRow.padronActivo !== null && locRow.padronActivo !== undefined
+        ? this.toBool(locRow.padronActivo)
+        : false;
       const almDeLocal =
         locRow.almacenId !== null && locRow.almacenId !== undefined
           ? this.toNum(locRow.almacenId)
@@ -2761,6 +2826,30 @@ export class DistintivoService {
       );
       if (!almRows || almRows.length === 0) {
         throw new BadRequestException('El almacén de despacho seleccionado no existe o está inactivo.');
+      }
+    }
+
+    const requierePadron = esVitalicioEntrega || padronActivoSede;
+    if (requierePadron && !rawPadron) {
+      throw new BadRequestException(
+        esVitalicioEntrega
+          ? 'El N° de Padrón es obligatorio para colegiados Vitalicios.'
+          : 'El N° de Padrón es obligatorio para la sede seleccionada.',
+      );
+    }
+    numeroPadron = requierePadron ? rawPadron : null;
+    if (!esVitalicioEntrega && numeroPadron) {
+      const dupPadronSedeRows = await this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT TOP 1 codigo, cip, nombre_completo FROM dbo.distintivo_entregas
+          WHERE campana_id = ${val.campana_id}
+            AND numero_padron = ${numeroPadron}
+            AND estado = 'ENTREGADO'
+            ${localIdEfectivo !== null ? Prisma.sql`AND local_id = ${localIdEfectivo}` : Prisma.empty}`,
+      );
+      if (dupPadronSedeRows?.length > 0) {
+        throw new ConflictException(
+          `El N° de Padrón "${numeroPadron}" ya fue registrado en este local en la entrega ${dupPadronSedeRows[0].codigo} (${dupPadronSedeRows[0].nombre_completo}, CIP ${dupPadronSedeRows[0].cip}).`,
+        );
       }
     }
 
@@ -2845,7 +2934,7 @@ export class DistintivoService {
     let huellaClean = '';
     let huellaSha256 = '';
     const tieneHuellaEnviada = Boolean(dto.huellaPngBase64 && dto.huellaPngBase64.trim().length > 0);
-    if ((tipoEntrega === 'TITULAR' && huelleroActivoSede && !esVitalicioEntrega) || tieneHuellaEnviada) {
+    if ((tipoEntrega === 'TITULAR' && huelleroActivoSede) || tieneHuellaEnviada) {
       const validated = this.validarPngBase64(dto.huellaPngBase64 || '', 'huella digital');
       huellaClean = validated.cleanBase64;
       huellaSha256 = validated.sha256;
@@ -2931,12 +3020,31 @@ export class DistintivoService {
             OUTPUT INSERTED.id
             VALUES (
               ${dto.validacionId}, ${val.colegiado_id}, ${val.dni}, ${val.cip}, ${val.nombre_completo},
-              ${celNorm}, ${tokenHashPresencial}, 'FIRMADO',
+              ${celNorm || ''}, ${tokenHashPresencial}, 'FIRMADO',
               ${firmaPresencialData.cleanBase64}, ${firmaPresencialData.sha256},
               GETDATE(), DATEADD(DAY, 1, GETDATE()), TRY_CONVERT(INT, ${userId || null})
             )`,
         );
         firmaPresencialData && (firmaRemotaIdEfectivo = this.toNum(firmaPresRows?.[0]?.id) || null);
+      }
+
+      let ticketAutoUsadoId: number | null = null;
+      let numeroValeEfectivo = rawVale;
+      if (usarTicketAutomatico) {
+        const tktRows = await tx.$queryRaw<any[]>(
+          Prisma.sql`SELECT TOP 1 id, numero_ticket
+            FROM dbo.distintivo_usuario_tickets WITH (UPDLOCK, ROWLOCK)
+            WHERE usuario_id = TRY_CONVERT(INT, ${userId || null})
+              AND estado = 'DISPONIBLE'
+            ORDER BY ISNULL(numero_orden, 9223372036854775807) ASC, id ASC`,
+        );
+        if (!tktRows || tktRows.length === 0) {
+          throw new ConflictException(
+            'No tiene tickets disponibles asignados. Registre más tickets para continuar.',
+          );
+        }
+        ticketAutoUsadoId = this.toNum(tktRows[0].id);
+        numeroValeEfectivo = String(tktRows[0].numero_ticket || '').trim();
       }
 
       let entRows: any[];
@@ -2958,9 +3066,9 @@ export class DistintivoService {
             )
             OUTPUT INSERTED.id, INSERTED.codigo, INSERTED.fecha_entrega
             VALUES (
-              ${codigo}, ${rawVale}, ${numeroPadron}, ${val.campana_id}, ${dto.validacionId}, ${firmaRemotaIdEfectivo},
+              ${codigo}, ${numeroValeEfectivo}, ${numeroPadron}, ${val.campana_id}, ${dto.validacionId}, ${firmaRemotaIdEfectivo},
               ${val.colegiado_id}, ${val.dni}, ${val.cip}, ${val.nombre_completo}, ${val.capitulo || null},
-              ${emailDestinoEntrega || ''}, ${celNorm}, ${val.tipo_asociado}, ${val.estado_validacion},
+              ${emailDestinoEntrega || ''}, ${celNorm || ''}, ${val.tipo_asociado}, ${val.estado_validacion},
               GETDATE(), 'ENTREGADO', ${dto.observaciones?.trim() || null},
               ${huellaClean}, ${dto.huellaTemplateBase64?.trim() || null}, ${huellaSha256},
               ${dto.huellaCalidad ?? null}, ${dto.huellaNfiq ?? null}, ${huellaClean ? (dto.huellaDispositivo?.trim() || 'SecuGen') : 'NO_APLICA'},
@@ -2989,7 +3097,7 @@ export class DistintivoService {
         const msg = String(err?.message || '');
         if (msg.includes('UQ_distintivo_entregas_numero_vale')) {
           throw new ConflictException(
-            `El N° de Vale "${rawVale}" ya fue registrado en otra entrega.`,
+            `El N° de Vale "${numeroValeEfectivo}" ya fue registrado en otra entrega.`,
           );
         }
         if (msg.includes('UQ_distintivo_entregas_numero_padron') || msg.includes('2601') || msg.includes('2627')) {
@@ -3001,6 +3109,17 @@ export class DistintivoService {
       }
 
       const entregaId = this.toNum(entRows[0].id);
+
+      if (ticketAutoUsadoId) {
+        await tx.$executeRaw(
+          Prisma.sql`UPDATE dbo.distintivo_usuario_tickets
+            SET estado = 'USADO',
+                entrega_id = ${entregaId},
+                usado_at = GETDATE(),
+                updated_at = GETDATE()
+            WHERE id = ${ticketAutoUsadoId}`,
+        );
+      }
 
       for (const item of itemsDef) {
         let movSalidaId: number | null = null;
@@ -3062,6 +3181,7 @@ export class DistintivoService {
       return {
         id: entregaId,
         codigo: String(entRows[0].codigo),
+        numeroVale: numeroValeEfectivo,
         fechaEntrega: new Date(entRows[0].fecha_entrega),
         firmaRemotaId: firmaRemotaIdEfectivo,
       };
@@ -3186,21 +3306,26 @@ export class DistintivoService {
     // =========================================================================
     // NOTIFICACIÓN 2: WHATSAPP WEB SIMBÓLICO (solo por enlace wa.me, sin huella ni firma)
     // =========================================================================
-    const mensajeWhatsapp = `Estimado(a) ${val.nombre_completo} (CIP ${val.cip}), confirmamos que ha recibido su distintivo institucional del CIP Cusco. Gracias.`;
-    const waConfirm = this.construirWhatsappUrl(celNorm, mensajeWhatsapp);
+    let whatsappNotifId: number | null = null;
+    let waConfirm: { url: string | null } = { url: null };
+    if (celNorm) {
+      const mensajeWhatsapp = `Estimado(a) ${val.nombre_completo} (CIP ${val.cip}), confirmamos que ha recibido su distintivo institucional del CIP Cusco. Gracias.`;
+      waConfirm = this.construirWhatsappUrl(celNorm, mensajeWhatsapp);
 
-    const waNotifRows = await this.prisma.$queryRaw<any[]>(
-      Prisma.sql`INSERT INTO dbo.distintivo_notificaciones (
-          entrega_id, validacion_id, canal, tipo_evento, destinatario,
-          mensaje_resumen, whatsapp_url, estado, intentos, enviado_por
-        )
-        OUTPUT INSERTED.id
-        VALUES (
-          ${entregaCreada.id}, ${dto.validacionId}, 'WHATSAPP', 'CONFIRMACION_ENTREGA',
-          ${celNorm}, ${mensajeWhatsapp.slice(0, 1000)}, ${waConfirm.url?.slice(0, 2000) || null},
-          'PENDIENTE', 1, TRY_CONVERT(INT, ${userId || null})
-        )`,
-    );
+      const waNotifRows = await this.prisma.$queryRaw<any[]>(
+        Prisma.sql`INSERT INTO dbo.distintivo_notificaciones (
+            entrega_id, validacion_id, canal, tipo_evento, destinatario,
+            mensaje_resumen, whatsapp_url, estado, intentos, enviado_por
+          )
+          OUTPUT INSERTED.id
+          VALUES (
+            ${entregaCreada.id}, ${dto.validacionId}, 'WHATSAPP', 'CONFIRMACION_ENTREGA',
+            ${celNorm}, ${mensajeWhatsapp.slice(0, 1000)}, ${waConfirm.url?.slice(0, 2000) || null},
+            'PENDIENTE', 1, TRY_CONVERT(INT, ${userId || null})
+          )`,
+      );
+      whatsappNotifId = this.toNum(waNotifRows?.[0]?.id) || null;
+    }
 
     await this.auditService.log({
       userId,
@@ -3209,10 +3334,10 @@ export class DistintivoService {
       entityId: String(entregaCreada.id),
       changes: {
         subAction: 'NOTIFICACIONES_POST_ENTREGA',
-        emailEstado: 'PENDIENTE',
+        emailEstado: tieneEmailValidoEntrega ? 'PENDIENTE' : 'OMITIDO',
         emailError: null,
-        whatsappEstado: 'PENDIENTE',
-        whatsappNotifId: this.toNum(waNotifRows?.[0]?.id),
+        whatsappEstado: celNorm ? 'PENDIENTE' : 'OMITIDO',
+        whatsappNotifId,
       },
       ipAddress,
       userAgent,
@@ -3221,7 +3346,7 @@ export class DistintivoService {
     return {
       id: entregaCreada.id,
       codigo: entregaCreada.codigo,
-      numeroVale: rawVale,
+      numeroVale: entregaCreada.numeroVale || rawVale,
       numeroPadron,
       campanaId: this.toNum(val.campana_id),
       validacionId: dto.validacionId,
@@ -3235,7 +3360,7 @@ export class DistintivoService {
       celularColegiado: celNorm,
       condicionColegiado: String(val.tipo_asociado),
       estadoValidacion: String(val.estado_validacion),
-      fechaEntrega: entregaCreada.fechaEntrega.toISOString(),
+      fechaEntrega: this.toLimaIso(entregaCreada.fechaEntrega),
       estado: 'ENTREGADO' as const,
       tipoEntrega,
       entregadoPorNombre: usuarioEntregaNombre,
@@ -3247,8 +3372,8 @@ export class DistintivoService {
         ultimoError: null as string | null,
       },
       notificacionWhatsapp: {
-        id: this.toNum(waNotifRows?.[0]?.id) || null,
-        estado: 'PENDIENTE',
+        id: whatsappNotifId,
+        estado: celNorm ? 'PENDIENTE' : 'OMITIDO',
         whatsappUrl: waConfirm.url || null,
       },
     };
@@ -3317,7 +3442,7 @@ export class DistintivoService {
       celularColegiado: String(r.celular_colegiado),
       condicionColegiado: String(r.condicion_colegiado),
       estadoValidacion: String(r.estado_validacion),
-      fechaEntrega: new Date(r.fecha_entrega).toISOString(),
+      fechaEntrega: this.toLimaIso(r.fecha_entrega),
       estado: String(r.estado) as 'ENTREGADO' | 'ANULADO',
       tipoEntrega: (String(r.tipo_entrega || 'TITULAR') === 'TERCERO' ? 'TERCERO' : 'TITULAR') as 'TITULAR' | 'TERCERO',
       codigoVerificacionTercero: r.codigo_verificacion_tercero ? String(r.codigo_verificacion_tercero) : null,
@@ -3328,6 +3453,7 @@ export class DistintivoService {
       tieneCartaPoder: this.toBool(r.tiene_carta_poder),
       tieneDniColegiado: this.toBool(r.tiene_dni_colegiado),
       tieneDniTercero: this.toBool(r.tiene_dni_tercero),
+      regularizacionTerceroHabilitada: this.toBool(r.regularizacion_tercero_habilitada),
       cartaPoderNombre: r.carta_poder_nombre ? String(r.carta_poder_nombre) : null,
       dniColegiadoNombre: r.dni_colegiado_nombre ? String(r.dni_colegiado_nombre) : null,
       dniTerceroNombre: r.dni_tercero_nombre ? String(r.dni_tercero_nombre) : null,
@@ -3336,19 +3462,19 @@ export class DistintivoService {
       entregadoPor: r.entregado_por ? String(r.entregado_por) : null,
       entregadoPorNombre: String(r.entregado_por_nombre || 'Usuario del sistema'),
       anuladoPorNombre: r.anulado_por_nombre || null,
-      anuladoAt: r.anulado_at ? new Date(r.anulado_at).toISOString() : null,
+      anuladoAt: r.anulado_at ? this.toLimaIso(r.anulado_at) : null,
       huella: {
         pngBase64: String(r.huella_png_base64 || ''),
         sha256: String(r.huella_sha256 || ''),
         calidad: r.huella_calidad !== null ? this.toNum(r.huella_calidad) : null,
         nfiq: r.huella_nfiq !== null ? this.toNum(r.huella_nfiq) : null,
         dispositivo: r.huella_dispositivo || 'SecuGen',
-        capturadaAt: r.huella_capturada_at ? new Date(r.huella_capturada_at).toISOString() : null,
+        capturadaAt: r.huella_capturada_at ? this.toLimaIso(r.huella_capturada_at) : null,
       },
       firma: {
         base64: String(r.firma_base64 || ''),
         sha256: String(r.firma_sha256 || ''),
-        firmadoAt: r.firmado_at ? new Date(r.firmado_at).toISOString() : null,
+        firmadoAt: r.firmado_at ? this.toLimaIso(r.firmado_at) : null,
         firmadoIp: r.firmado_ip || null,
       },
       items,
@@ -3634,6 +3760,228 @@ export class DistintivoService {
     return this.obtenerEntregaDetalle(entregaId);
   }
 
+  async habilitarRegularizacionTercero(
+    entregaId: number,
+    habilitado: boolean,
+    adminUserId: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    const entrega = await this.obtenerEntregaDetalle(entregaId);
+    if (entrega.estado === 'ANULADO') {
+      throw new ConflictException('No se puede habilitar regularización sobre una entrega anulada.');
+    }
+
+    await this.prisma.$executeRaw(
+      Prisma.sql`UPDATE dbo.distintivo_entregas
+        SET regularizacion_tercero_habilitada = ${habilitado ? 1 : 0},
+            updated_at = GETDATE()
+        WHERE id = ${entregaId}`,
+    );
+
+    await this.auditService.log({
+      userId: adminUserId,
+      action: 'UPDATE',
+      entity: 'distintivo_entrega',
+      entityId: String(entregaId),
+      changes: {
+        subAction: habilitado
+          ? 'HABILITAR_REGULARIZACION_TERCERO'
+          : 'DESHABILITAR_REGULARIZACION_TERCERO',
+        codigo: entrega.codigo,
+        operadorDestino: entrega.entregadoPor,
+      },
+      ipAddress,
+      userAgent,
+    });
+
+    return {
+      id: entregaId,
+      regularizacionTerceroHabilitada: habilitado,
+    };
+  }
+
+  async regularizarEntregaTercero(
+    entregaId: number,
+    dto: {
+      terceroDni?: string;
+      terceroNombreCompleto?: string;
+      terceroCelular?: string;
+      terceroParentesco?: string;
+      cartaPoderBase64: string;
+      cartaPoderNombre?: string;
+      dniColegiadoBase64: string;
+      dniColegiadoNombre?: string;
+      dniTerceroBase64: string;
+      dniTerceroNombre?: string;
+      observaciones?: string;
+    },
+    userId: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    const entrega = await this.obtenerEntregaDetalle(entregaId);
+    if (entrega.estado === 'ANULADO') {
+      throw new ConflictException('No se puede regularizar una entrega anulada.');
+    }
+
+    const userRows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 u.id, UPPER(ISNULL(r.codigo, '')) AS rol
+        FROM dbo.usuarios u
+        LEFT JOIN dbo.roles r ON r.id = u.rol_id
+        WHERE u.id = TRY_CONVERT(INT, ${userId || null})`,
+    );
+    const rol = String(userRows?.[0]?.rol || '');
+    const esAdmin = rol === 'ADMINISTRADOR' || rol === 'SUPER_ADMINISTRADOR';
+    let sedeRegularizarActivo = false;
+    if (!esAdmin) {
+      const locRows = await this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT TOP 1 ISNULL(l.regularizar_tercero_activo, 0) AS regularizarTerceroActivo
+          FROM dbo.distintivo_entregas e
+          INNER JOIN dbo.locales l ON l.id = e.local_id
+          WHERE e.id = ${entregaId}`,
+      );
+      sedeRegularizarActivo = this.toBool(locRows?.[0]?.regularizarTerceroActivo);
+    }
+    const esMismoOperador = String(entrega.entregadoPor || '') === String(userId || '');
+    const esMismoOperadorHabilitado =
+      esMismoOperador &&
+      (Boolean(entrega.regularizacionTerceroHabilitada) || sedeRegularizarActivo);
+
+    if (!esAdmin && !esMismoOperadorHabilitado) {
+      throw new ForbiddenException(
+        'Solo un Administrador o el usuario habilitado en Configuración puede regularizar esta entrega a Tercero.',
+      );
+    }
+
+    const tDniClean = dto.terceroDni?.trim() || null;
+    const tNomClean = dto.terceroNombreCompleto?.trim() || null;
+    if (tDniClean || tNomClean) {
+      this.validarTerceroDistintoAlColegiado(
+        tDniClean,
+        tNomClean,
+        entrega.dni,
+        entrega.nombreCompleto,
+      );
+    }
+
+    const docCarta = this.validarArchivoAdjuntoBase64(dto.cartaPoderBase64, 'Carta Poder');
+    const docDniCol = this.validarArchivoAdjuntoBase64(
+      dto.dniColegiadoBase64,
+      'copia del DNI del colegiado',
+    );
+    const docDniTer = this.validarArchivoAdjuntoBase64(
+      dto.dniTerceroBase64,
+      'copia del DNI de quien recoge',
+    );
+
+    const obsNueva = dto.observaciones?.trim()
+      ? [entrega.observaciones, dto.observaciones.trim()].filter(Boolean).join(' • ')
+      : entrega.observaciones || null;
+
+    await this.prisma.$executeRaw(
+      Prisma.sql`UPDATE dbo.distintivo_entregas
+        SET tipo_entrega = 'TERCERO',
+            tercero_dni = COALESCE(${tDniClean}, tercero_dni),
+            tercero_nombre_completo = COALESCE(${tNomClean}, tercero_nombre_completo),
+            tercero_celular = COALESCE(${dto.terceroCelular?.trim() || null}, tercero_celular),
+            tercero_parentesco = COALESCE(${dto.terceroParentesco?.trim() || null}, tercero_parentesco),
+            carta_poder_base64 = ${docCarta.cleanDataUri},
+            carta_poder_mime = ${docCarta.mimeType},
+            carta_poder_nombre = ${(dto.cartaPoderNombre?.trim() || 'carta-poder').slice(0, 200)},
+            dni_colegiado_base64 = ${docDniCol.cleanDataUri},
+            dni_colegiado_mime = ${docDniCol.mimeType},
+            dni_colegiado_nombre = ${(dto.dniColegiadoNombre?.trim() || 'dni-colegiado').slice(0, 200)},
+            dni_tercero_base64 = ${docDniTer.cleanDataUri},
+            dni_tercero_mime = ${docDniTer.mimeType},
+            dni_tercero_nombre = ${(dto.dniTerceroNombre?.trim() || 'dni-tercero').slice(0, 200)},
+            observaciones = ${obsNueva},
+            regularizacion_tercero_habilitada = 0,
+            updated_at = GETDATE()
+        WHERE id = ${entregaId}`,
+    );
+
+    await this.auditService.log({
+      userId,
+      action: 'UPDATE',
+      entity: 'distintivo_entrega',
+      entityId: String(entregaId),
+      changes: {
+        subAction: 'REGULARIZAR_ENTREGA_TERCERO',
+        codigo: entrega.codigo,
+        tipoEntregaAnterior: entrega.tipoEntrega,
+        terceroDni: tDniClean,
+        terceroNombreCompleto: tNomClean,
+      },
+      ipAddress,
+      userAgent,
+    });
+
+    return this.obtenerEntregaDetalle(entregaId);
+  }
+
+  async cambiarEntregaATitular(
+    entregaId: number,
+    userId: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    const entrega = await this.obtenerEntregaDetalle(entregaId);
+    if (entrega.estado === 'ANULADO') {
+      throw new ConflictException('No se puede modificar una entrega anulada.');
+    }
+
+    const userRows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 u.id, UPPER(ISNULL(r.codigo, '')) AS rol
+        FROM dbo.usuarios u
+        LEFT JOIN dbo.roles r ON r.id = u.rol_id
+        WHERE u.id = TRY_CONVERT(INT, ${userId || null})`,
+    );
+    const rol = String(userRows?.[0]?.rol || '');
+    const esAdmin = rol === 'ADMINISTRADOR' || rol === 'SUPER_ADMINISTRADOR';
+    let sedeRegularizarActivo = false;
+    if (!esAdmin) {
+      const locRows = await this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT TOP 1 ISNULL(l.regularizar_tercero_activo, 0) AS regularizarTerceroActivo
+          FROM dbo.distintivo_entregas e
+          INNER JOIN dbo.locales l ON l.id = e.local_id
+          WHERE e.id = ${entregaId}`,
+      );
+      sedeRegularizarActivo = this.toBool(locRows?.[0]?.regularizarTerceroActivo);
+    }
+    const esMismoOperadorHabilitado =
+      sedeRegularizarActivo && String(entrega.entregadoPor || '') === String(userId || '');
+
+    if (!esAdmin && !esMismoOperadorHabilitado) {
+      throw new ForbiddenException(
+        'Solo un Administrador o un operador habilitado en Configuración puede cambiar la entrega a Titular.',
+      );
+    }
+
+    await this.prisma.$executeRaw(
+      Prisma.sql`UPDATE dbo.distintivo_entregas
+        SET tipo_entrega = 'TITULAR',
+            updated_at = GETDATE()
+        WHERE id = ${entregaId}`,
+    );
+
+    await this.auditService.log({
+      userId,
+      action: 'UPDATE',
+      entity: 'distintivo_entrega',
+      entityId: String(entregaId),
+      changes: {
+        subAction: 'CAMBIAR_TERCERO_A_TITULAR',
+        codigo: entrega.codigo,
+        tipoEntregaAnterior: entrega.tipoEntrega,
+      },
+      ipAddress,
+      userAgent,
+    });
+
+    return this.obtenerEntregaDetalle(entregaId);
+  }
+
   async obtenerReporteEntregas(
     query: ListarReporteDistintivoQueryDto,
     options: { incluirImagenes?: boolean; maxLimitOverride?: number; userId?: string } = {},
@@ -3650,8 +3998,11 @@ export class DistintivoService {
     const nombre = query.nombre?.trim() || null;
     const capitulo = query.capitulo?.trim() || null;
     const condicion = query.condicion?.trim() || null;
-    const usuarioId = query.usuarioId?.trim() || null;
     const alcance = await this.resolverAlcanceSedeUsuario(options.userId);
+    const usuarioId =
+      !alcance.esAdminMultiSede && options.userId && Number(options.userId) > 0
+        ? String(options.userId).trim()
+        : (query.usuarioId?.trim() || null);
     const localId =
       !alcance.esAdminMultiSede && alcance.localId !== null
         ? alcance.localId
@@ -3659,7 +4010,9 @@ export class DistintivoService {
     const fechaDesde = query.fechaDesde ? query.fechaDesde.slice(0, 10) : null;
     const fechaHasta = query.fechaHasta ? query.fechaHasta.slice(0, 10) : null;
     const tipoEntregaFiltro = query.tipoEntrega || 'TODOS';
+    const cartaPoderFiltro = query.cartaPoder || 'TODOS';
     const codigoVerifFiltro = query.codigoVerificacion?.trim() || null;
+    const numeroValeFiltro = query.numeroVale?.trim() || null;
 
     const rows = await this.prisma.$queryRaw<any[]>(
       Prisma.sql`WITH Base AS (
@@ -3674,6 +4027,7 @@ export class DistintivoService {
           CASE WHEN LEN(ISNULL(e.carta_poder_base64, '')) > 0 THEN 1 ELSE 0 END AS tiene_carta_poder,
           CASE WHEN LEN(ISNULL(e.dni_colegiado_base64, '')) > 0 THEN 1 ELSE 0 END AS tiene_dni_colegiado,
           CASE WHEN LEN(ISNULL(e.dni_tercero_base64, '')) > 0 THEN 1 ELSE 0 END AS tiene_dni_tercero,
+          ISNULL(e.regularizacion_tercero_habilitada, 0) AS regularizacion_tercero_habilitada,
           e.carta_poder_nombre, e.dni_colegiado_nombre, e.dni_tercero_nombre,
           e.local_id,
           loc.codigo AS local_codigo,
@@ -3735,8 +4089,20 @@ export class DistintivoService {
           AND (${estadoWhatsapp} = 'TODOS' OR ISNULL(nw.estado, 'PENDIENTE') = ${estadoWhatsapp})
           AND (${tipoEntregaFiltro} = 'TODOS' OR ISNULL(e.tipo_entrega, 'TITULAR') = ${tipoEntregaFiltro})
           ${
+            cartaPoderFiltro === 'CON'
+              ? Prisma.sql`AND LEN(ISNULL(e.carta_poder_base64, '')) > 0`
+              : cartaPoderFiltro === 'SIN'
+                ? Prisma.sql`AND LEN(ISNULL(e.carta_poder_base64, '')) = 0`
+                : Prisma.empty
+          }
+          ${
             codigoVerifFiltro
               ? Prisma.sql`AND (e.codigo_verificacion_tercero LIKE N'%' + ${codigoVerifFiltro} + N'%' OR e.codigo LIKE N'%' + ${codigoVerifFiltro} + N'%')`
+              : Prisma.empty
+          }
+          ${
+            numeroValeFiltro
+              ? Prisma.sql`AND e.numero_vale LIKE N'%' + ${numeroValeFiltro} + N'%'`
               : Prisma.empty
           }
       )
@@ -3748,7 +4114,9 @@ export class DistintivoService {
         SUM(CASE WHEN condicion_colegiado = 'ORDINARIO' AND estado = 'ENTREGADO' THEN 1 ELSE 0 END) OVER() AS total_ordinarios,
         SUM(CASE WHEN condicion_colegiado = 'VITALICIO' AND estado = 'ENTREGADO' THEN 1 ELSE 0 END) OVER() AS total_vitalicios,
         SUM(CASE WHEN email_estado = 'ENVIADO' THEN 1 ELSE 0 END) OVER() AS total_email_enviados,
-        SUM(CASE WHEN wa_estado = 'ENVIADO' THEN 1 ELSE 0 END) OVER() AS total_wa_enviados
+        SUM(CASE WHEN wa_estado = 'ENVIADO' THEN 1 ELSE 0 END) OVER() AS total_wa_enviados,
+        SUM(CASE WHEN tiene_carta_poder = 1 AND estado = 'ENTREGADO' THEN 1 ELSE 0 END) OVER() AS total_con_carta_poder,
+        SUM(CASE WHEN tiene_carta_poder = 0 AND estado = 'ENTREGADO' THEN 1 ELSE 0 END) OVER() AS total_sin_carta_poder
       FROM Base
       ORDER BY fecha_entrega DESC, id DESC
       OFFSET ${offset} ROWS FETCH NEXT ${limit} ROWS ONLY`,
@@ -3771,7 +4139,7 @@ export class DistintivoService {
       celularColegiado: String(r.celular_colegiado || ''),
       condicionColegiado: String(r.condicion_colegiado || ''),
       estadoValidacion: String(r.estado_validacion || 'ELEGIBLE'),
-      fechaEntrega: new Date(r.fecha_entrega).toISOString(),
+      fechaEntrega: this.toLimaIso(r.fecha_entrega),
       estado: String(r.estado) as 'ENTREGADO' | 'ANULADO',
       tipoEntrega: (String(r.tipo_entrega || 'TITULAR') === 'TERCERO' ? 'TERCERO' : 'TITULAR') as 'TITULAR' | 'TERCERO',
       codigoVerificacionTercero: r.codigo_verificacion_tercero ? String(r.codigo_verificacion_tercero) : null,
@@ -3782,6 +4150,7 @@ export class DistintivoService {
       tieneCartaPoder: this.toBool(r.tiene_carta_poder),
       tieneDniColegiado: this.toBool(r.tiene_dni_colegiado),
       tieneDniTercero: this.toBool(r.tiene_dni_tercero),
+      regularizacionTerceroHabilitada: this.toBool(r.regularizacion_tercero_habilitada),
       cartaPoderNombre: r.carta_poder_nombre ? String(r.carta_poder_nombre) : null,
       dniColegiadoNombre: r.dni_colegiado_nombre ? String(r.dni_colegiado_nombre) : null,
       dniTerceroNombre: r.dni_tercero_nombre ? String(r.dni_tercero_nombre) : null,
@@ -3799,7 +4168,7 @@ export class DistintivoService {
       huellaDispositivo: r.huella_dispositivo || null,
       firmaRegistrada: this.toBool(r.firma_registrada),
       firmaBase64: String(r.firma_base64 || ''),
-      firmadoAt: r.firmado_at ? new Date(r.firmado_at).toISOString() : null,
+      firmadoAt: r.firmado_at ? this.toLimaIso(r.firmado_at) : null,
       items: JSON.parse(r.items_json || '[]'),
       notificacionEmail: {
         id: r.email_notif_id ? this.toNum(r.email_notif_id) : null,
@@ -3827,6 +4196,8 @@ export class DistintivoService {
         totalVitalicios: first ? this.toNum(first.total_vitalicios, 0) : 0,
         totalEmailEnviados: first ? this.toNum(first.total_email_enviados, 0) : 0,
         totalWhatsappEnviados: first ? this.toNum(first.total_wa_enviados, 0) : 0,
+        totalConCartaPoder: first ? this.toNum(first.total_con_carta_poder, 0) : 0,
+        totalSinCartaPoder: first ? this.toNum(first.total_sin_carta_poder, 0) : 0,
       },
       pagination: {
         total,
@@ -3848,7 +4219,10 @@ export class DistintivoService {
         : (query.localId ?? null);
     const fechaDesde = query.fechaDesde ? query.fechaDesde.slice(0, 10) : null;
     const fechaHasta = query.fechaHasta ? query.fechaHasta.slice(0, 10) : null;
-    const usuarioIdFiltro = query.usuarioId?.trim() || null;
+    const usuarioIdFiltro =
+      !alcance.esAdminMultiSede && userId && Number(userId) > 0
+        ? String(userId).trim()
+        : (query.usuarioId?.trim() || null);
 
     const rows = await this.prisma.$queryRaw<any[]>(
       Prisma.sql`SELECT
@@ -3886,7 +4260,7 @@ export class DistintivoService {
       terceros: this.toNum(r.terceros, 0),
       ordinarios: this.toNum(r.ordinarios, 0),
       vitalicios: this.toNum(r.vitalicios, 0),
-      ultimaEntrega: r.ultima_entrega ? new Date(r.ultima_entrega).toISOString() : null,
+      ultimaEntrega: r.ultima_entrega ? this.toLimaIso(r.ultima_entrega) : null,
     }));
 
     const totales = items.reduce(
@@ -3917,6 +4291,154 @@ export class DistintivoService {
         fechaDesde,
         fechaHasta,
         localId,
+      },
+    };
+  }
+
+  async obtenerDistribucionDiaria(
+    query: ListarReporteDistintivoQueryDto,
+    userId?: string,
+  ) {
+    const alcance = await this.resolverAlcanceSedeUsuario(userId);
+    const localId =
+      !alcance.esAdminMultiSede && alcance.localId !== null
+        ? alcance.localId
+        : (query.localId ?? null);
+
+    // Rango por defecto: últimos 14 días en hora de Lima
+    const ahoraLima = new Date(Date.now() - 5 * 60 * 60 * 1000);
+    const hoyStr = ahoraLima.toISOString().slice(0, 10);
+    const hace13Dias = new Date(ahoraLima.getTime() - 13 * 24 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+
+    const fechaDesde = query.fechaDesde ? query.fechaDesde.slice(0, 10) : hace13Dias;
+    const fechaHasta = query.fechaHasta ? query.fechaHasta.slice(0, 10) : hoyStr;
+
+    const [entregasPorDia, itemsPorDia] = await Promise.all([
+      this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT
+          CONVERT(VARCHAR(10), CAST(e.fecha_entrega AS DATE), 23) AS fecha,
+          COUNT(*) AS total_entregas,
+          SUM(CASE WHEN ISNULL(e.tipo_entrega, 'TITULAR') = 'TITULAR' THEN 1 ELSE 0 END) AS titulares,
+          SUM(CASE WHEN e.tipo_entrega = 'TERCERO' THEN 1 ELSE 0 END) AS terceros,
+          SUM(CASE WHEN LEN(ISNULL(e.carta_poder_base64, '')) > 0 THEN 1 ELSE 0 END) AS con_carta_poder,
+          SUM(CASE WHEN LEN(ISNULL(e.carta_poder_base64, '')) = 0 THEN 1 ELSE 0 END) AS sin_carta_poder,
+          SUM(CASE WHEN e.condicion_colegiado = 'ORDINARIO' THEN 1 ELSE 0 END) AS ordinarios,
+          SUM(CASE WHEN e.condicion_colegiado = 'VITALICIO' THEN 1 ELSE 0 END) AS vitalicios
+        FROM dbo.distintivo_entregas e
+        WHERE e.estado = 'ENTREGADO'
+          AND CAST(e.fecha_entrega AS DATE) >= TRY_CONVERT(DATE, ${fechaDesde})
+          AND CAST(e.fecha_entrega AS DATE) <= TRY_CONVERT(DATE, ${fechaHasta})
+          ${localId !== null ? Prisma.sql`AND e.local_id = ${localId}` : Prisma.empty}
+        GROUP BY CAST(e.fecha_entrega AS DATE)
+        ORDER BY CAST(e.fecha_entrega AS DATE) ASC`,
+      ),
+      this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT
+          CONVERT(VARCHAR(10), CAST(e.fecha_entrega AS DATE), 23) AS fecha,
+          LTRIM(RTRIM(i.nombre_item)) AS nombre_item,
+          MAX(i.tipo_item) AS tipo_item,
+          SUM(ISNULL(i.cantidad, 1)) AS cantidad
+        FROM dbo.distintivo_entrega_items i
+        INNER JOIN dbo.distintivo_entregas e ON e.id = i.entrega_id
+        WHERE e.estado = 'ENTREGADO'
+          AND i.entregado = 1
+          AND CAST(e.fecha_entrega AS DATE) >= TRY_CONVERT(DATE, ${fechaDesde})
+          AND CAST(e.fecha_entrega AS DATE) <= TRY_CONVERT(DATE, ${fechaHasta})
+          ${localId !== null ? Prisma.sql`AND e.local_id = ${localId}` : Prisma.empty}
+        GROUP BY CAST(e.fecha_entrega AS DATE), LTRIM(RTRIM(i.nombre_item))
+        ORDER BY CAST(e.fecha_entrega AS DATE) ASC, SUM(ISNULL(i.cantidad, 1)) DESC`,
+      ),
+    ]);
+
+    const itemsMapByDate = new Map<string, Record<string, number>>();
+    const productTotalsMap = new Map<string, { nombreItem: string; tipoItem: string; totalCantidad: number }>();
+
+    for (const row of itemsPorDia || []) {
+      const fecha = String(row.fecha || '');
+      const nombreItem = String(row.nombre_item || 'Ítem');
+      const tipoItem = String(row.tipo_item || 'PRODUCTO');
+      const cantidad = this.toNum(row.cantidad, 0);
+
+      if (!itemsMapByDate.has(fecha)) {
+        itemsMapByDate.set(fecha, {});
+      }
+      const dayItems = itemsMapByDate.get(fecha)!;
+      dayItems[nombreItem] = (dayItems[nombreItem] || 0) + cantidad;
+
+      const existing = productTotalsMap.get(nombreItem);
+      if (existing) {
+        existing.totalCantidad += cantidad;
+      } else {
+        productTotalsMap.set(nombreItem, {
+          nombreItem,
+          tipoItem,
+          totalCantidad: cantidad,
+        });
+      }
+    }
+
+    const productos = Array.from(productTotalsMap.values()).sort(
+      (a, b) => b.totalCantidad - a.totalCantidad || a.nombreItem.localeCompare(b.nombreItem),
+    );
+
+    const porDia = (entregasPorDia || []).map((r) => {
+      const fecha = String(r.fecha || '');
+      const itemsDia = itemsMapByDate.get(fecha) || {};
+      const totalItemsDia = Object.values(itemsDia).reduce((sum, v) => sum + v, 0);
+      return {
+        fecha,
+        totalEntregas: this.toNum(r.total_entregas, 0),
+        titulares: this.toNum(r.titulares, 0),
+        terceros: this.toNum(r.terceros, 0),
+        conCartaPoder: this.toNum(r.con_carta_poder, 0),
+        sinCartaPoder: this.toNum(r.sin_carta_poder, 0),
+        ordinarios: this.toNum(r.ordinarios, 0),
+        vitalicios: this.toNum(r.vitalicios, 0),
+        totalItems: totalItemsDia,
+        items: itemsDia,
+      };
+    });
+
+    const totales = porDia.reduce(
+      (acc, d) => ({
+        totalEntregas: acc.totalEntregas + d.totalEntregas,
+        totalTitulares: acc.totalTitulares + d.titulares,
+        totalTerceros: acc.totalTerceros + d.terceros,
+        totalConCartaPoder: acc.totalConCartaPoder + d.conCartaPoder,
+        totalSinCartaPoder: acc.totalSinCartaPoder + d.sinCartaPoder,
+        totalOrdinarios: acc.totalOrdinarios + d.ordinarios,
+        totalVitalicios: acc.totalVitalicios + d.vitalicios,
+        totalUnidadesRepartidas: acc.totalUnidadesRepartidas + d.totalItems,
+      }),
+      {
+        totalEntregas: 0,
+        totalTitulares: 0,
+        totalTerceros: 0,
+        totalConCartaPoder: 0,
+        totalSinCartaPoder: 0,
+        totalOrdinarios: 0,
+        totalVitalicios: 0,
+        totalUnidadesRepartidas: 0,
+      },
+    );
+
+    return {
+      filtros: {
+        fechaDesde,
+        fechaHasta,
+        localId,
+      },
+      porDia,
+      productos,
+      totales: {
+        ...totales,
+        diasConEntregas: porDia.length,
+        promedioDiario:
+          porDia.length > 0
+            ? Number((totales.totalEntregas / porDia.length).toFixed(1))
+            : 0,
       },
     };
   }
@@ -4006,7 +4528,7 @@ export class DistintivoService {
         codigo: String(r.codigo || ''),
         numeroVale: String(r.numero_vale || ''),
         numeroPadron: r.numero_padron ? String(r.numero_padron) : null,
-        fechaEntrega: r.fecha_entrega ? new Date(r.fecha_entrega).toISOString() : null,
+        fechaEntrega: r.fecha_entrega ? this.toLimaIso(r.fecha_entrega) : null,
         cip: String(r.cip || ''),
         dni: String(r.dni || ''),
         nombreCompleto: String(r.nombre_completo || ''),
@@ -4392,6 +4914,7 @@ export class DistintivoService {
           CASE WHEN LEN(ISNULL(e.carta_poder_base64, '')) > 0 THEN 1 ELSE 0 END AS tiene_carta_poder,
           CASE WHEN LEN(ISNULL(e.dni_colegiado_base64, '')) > 0 THEN 1 ELSE 0 END AS tiene_dni_colegiado,
           CASE WHEN LEN(ISNULL(e.dni_tercero_base64, '')) > 0 THEN 1 ELSE 0 END AS tiene_dni_tercero,
+          ISNULL(e.regularizacion_tercero_habilitada, 0) AS regularizacion_tercero_habilitada,
           e.carta_poder_nombre, e.dni_colegiado_nombre, e.dni_tercero_nombre,
           loc.nombre AS local_nombre,
           u.nombre_completo AS entregado_por_nombre,
@@ -4419,7 +4942,7 @@ export class DistintivoService {
         codigoVerificacion: ent.codigo_verificacion_tercero ? String(ent.codigo_verificacion_tercero) : String(ent.codigo),
         estado: String(ent.estado),
         tipoEntrega: String(ent.tipo_entrega || 'TITULAR'),
-        fechaEntrega: new Date(ent.fecha_entrega).toISOString(),
+        fechaEntrega: this.toLimaIso(ent.fecha_entrega),
         numeroVale: ent.numero_vale ? String(ent.numero_vale) : null,
         numeroPadron: ent.numero_padron ? String(ent.numero_padron) : null,
         sede: ent.local_nombre ? String(ent.local_nombre) : null,
@@ -4777,6 +5300,209 @@ export class DistintivoService {
     };
   }
 
+  async eliminarAutorizacionTercero(
+    autorizacionId: number,
+    userId?: string,
+    ip?: string,
+  ) {
+    const rows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 id, codigo_verificacion, estado, colegiado_id, tercero_dni, tercero_nombre_completo
+        FROM dbo.distintivo_autorizaciones_tercero
+        WHERE id = ${autorizacionId}`,
+    );
+    const aut = rows?.[0];
+    if (!aut) {
+      throw new NotFoundException('La autorización de tercero no existe.');
+    }
+    if (String(aut.estado) === 'USADO') {
+      throw new ConflictException(
+        'No se pueden eliminar documentos de una autorización que ya fue utilizada en una entrega.',
+      );
+    }
+
+    await this.prisma.$executeRaw(
+      Prisma.sql`UPDATE dbo.distintivo_autorizaciones_tercero
+        SET estado = 'CANCELADO',
+            carta_poder_base64 = NULL,
+            carta_poder_mime = NULL,
+            carta_poder_nombre = NULL,
+            dni_colegiado_base64 = NULL,
+            dni_colegiado_mime = NULL,
+            dni_colegiado_nombre = NULL,
+            dni_tercero_base64 = NULL,
+            dni_tercero_mime = NULL,
+            dni_tercero_nombre = NULL,
+            updated_at = GETDATE()
+        WHERE id = ${autorizacionId}`,
+    );
+
+    await this.auditService.log({
+      userId: userId || 'SISTEMA',
+      action: 'DELETE',
+      entity: 'distintivo_autorizacion_tercero',
+      entityId: String(autorizacionId),
+      changes: {
+        codigoVerificacion: String(aut.codigo_verificacion || ''),
+        colegiadoId: String(aut.colegiado_id || ''),
+        terceroDni: String(aut.tercero_dni || ''),
+        motivo: 'ELIMINACION_DOCUMENTOS_TERCERO_RECOLECCION_TITULAR',
+      },
+      ipAddress: ip,
+    });
+
+    return {
+      eliminado: true,
+      autorizacionId,
+    };
+  }
+
+  async actualizarBiometriaEntrega(
+    entregaId: number,
+    dto: { huellaPngBase64?: string; firmaBase64?: string },
+    userId?: string,
+    ip?: string,
+    userAgent?: string,
+  ) {
+    const tieneHuella = Boolean(dto.huellaPngBase64 && dto.huellaPngBase64.trim().length > 0);
+    const tieneFirma = Boolean(dto.firmaBase64 && dto.firmaBase64.trim().length > 0);
+    if (!tieneHuella && !tieneFirma) {
+      throw new BadRequestException('Debe enviar al menos una imagen de huella o firma.');
+    }
+
+    const rows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 e.id, e.codigo, e.validacion_id, e.firma_remota_id, e.colegiado_id, e.dni, e.cip, e.nombre_completo, e.celular_colegiado,
+          e.entregado_por, ISNULL(e.regularizacion_tercero_habilitada, 0) AS regularizacion_tercero_habilitada,
+          CASE WHEN LEN(ISNULL(e.huella_png_base64, '')) > 0 THEN 1 ELSE 0 END AS tiene_huella,
+          CASE WHEN LEN(ISNULL(f.firma_base64, '')) > 0 THEN 1 ELSE 0 END AS tiene_firma
+        FROM dbo.distintivo_entregas e
+        LEFT JOIN dbo.distintivo_firmas_remotas f ON f.id = e.firma_remota_id
+        WHERE e.id = ${entregaId}`,
+    );
+    const ent = rows?.[0];
+    if (!ent) {
+      throw new NotFoundException(`La entrega #${entregaId} no existe.`);
+    }
+
+    const userRows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 u.id, UPPER(ISNULL(r.codigo, '')) AS rol
+        FROM dbo.usuarios u
+        LEFT JOIN dbo.roles r ON r.id = u.rol_id
+        WHERE u.id = TRY_CONVERT(INT, ${userId || null})`,
+    );
+    const rol = String(userRows?.[0]?.rol || '');
+    const esAdmin = rol === 'ADMINISTRADOR' || rol === 'SUPER_ADMINISTRADOR';
+    const esMismoOperador = String(ent.entregado_por || '') === String(userId || '');
+    const esMismoOperadorHabilitado =
+      this.toBool(ent.regularizacion_tercero_habilitada) && esMismoOperador;
+    const faltaHuella = !this.toBool(ent.tiene_huella);
+    const faltaFirma = !this.toBool(ent.tiene_firma);
+    const puedeSubirFaltante =
+      esMismoOperador &&
+      ((tieneHuella && faltaHuella) || !tieneHuella) &&
+      ((tieneFirma && faltaFirma) || !tieneFirma);
+
+    if (!esAdmin && !esMismoOperadorHabilitado && !puedeSubirFaltante) {
+      throw new ForbiddenException(
+        'Solo un Administrador o el usuario que registró la entrega (cuando falta huella o firma) puede subirla.',
+      );
+    }
+
+    const huellaData = tieneHuella
+      ? this.validarPngBase64(dto.huellaPngBase64!, 'huella digital')
+      : null;
+    const firmaData = tieneFirma
+      ? this.validarPngBase64(dto.firmaBase64!, 'firma manuscrita')
+      : null;
+
+    await this.prisma.$transaction(async (tx) => {
+      if (huellaData) {
+        await tx.$executeRaw(
+          Prisma.sql`UPDATE dbo.distintivo_entregas
+            SET huella_png_base64 = ${huellaData.cleanBase64},
+                huella_sha256 = ${huellaData.sha256},
+                huella_dispositivo = 'Subida manual (Admin)',
+                huella_capturada_at = GETDATE(),
+                updated_at = GETDATE()
+            WHERE id = ${entregaId}`,
+        );
+      }
+
+      if (firmaData) {
+        const firmaRemotaIdExistente = ent.firma_remota_id ? this.toNum(ent.firma_remota_id) : null;
+        if (firmaRemotaIdExistente) {
+          await tx.$executeRaw(
+            Prisma.sql`UPDATE dbo.distintivo_firmas_remotas
+              SET firma_base64 = ${firmaData.cleanBase64},
+                  firma_sha256 = ${firmaData.sha256},
+                  estado = 'FIRMADO',
+                  firmado_at = GETDATE(),
+                  firmado_ip = ${ip || null}
+              WHERE id = ${firmaRemotaIdExistente}`,
+          );
+        } else {
+          const tokenHash = crypto
+            .createHash('sha256')
+            .update(`ADMIN-BIOMETRIA-${entregaId}-${Date.now()}-${crypto.randomUUID()}`)
+            .digest('hex');
+          const ins = await tx.$queryRaw<any[]>(
+            Prisma.sql`INSERT INTO dbo.distintivo_firmas_remotas (
+                validacion_id, colegiado_id, dni, cip, nombre_completo, celular_destino,
+                token_hash, estado, firma_base64, firma_sha256, firmado_at, firmado_ip, expires_at, generado_por
+              )
+              OUTPUT INSERTED.id
+              VALUES (
+                ${this.toNum(ent.validacion_id)},
+                ${String(ent.colegiado_id)},
+                ${String(ent.dni)},
+                ${String(ent.cip)},
+                ${String(ent.nombre_completo)},
+                ${String(ent.celular_colegiado || '')},
+                ${tokenHash},
+                'FIRMADO',
+                ${firmaData.cleanBase64},
+                ${firmaData.sha256},
+                GETDATE(),
+                ${ip || null},
+                DATEADD(DAY, 1, GETDATE()),
+                TRY_CONVERT(INT, ${userId || null})
+              )`,
+          );
+          const nuevoFirmaId = this.toNum(ins?.[0]?.id);
+          if (nuevoFirmaId) {
+            await tx.$executeRaw(
+              Prisma.sql`UPDATE dbo.distintivo_entregas
+                SET firma_remota_id = ${nuevoFirmaId},
+                    updated_at = GETDATE()
+                WHERE id = ${entregaId}`,
+            );
+          }
+        }
+      }
+    });
+
+    await this.auditService.log({
+      userId: userId || 'SISTEMA',
+      action: 'UPDATE',
+      entity: 'distintivo_entrega',
+      entityId: String(entregaId),
+      changes: {
+        subAction: 'ACTUALIZAR_BIOMETRIA_ADMIN',
+        codigo: String(ent.codigo),
+        huellaActualizada: Boolean(huellaData),
+        firmaActualizada: Boolean(firmaData),
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return {
+      id: entregaId,
+      codigo: String(ent.codigo),
+      huellaActualizada: Boolean(huellaData),
+      firmaActualizada: Boolean(firmaData),
+    };
+  }
+
   async obtenerDocumentoTerceroInterno(
     entregaId: number,
     tipo: 'carta-poder' | 'dni-colegiado' | 'dni-tercero',
@@ -4799,7 +5525,10 @@ export class DistintivoService {
       Prisma.sql`SELECT
           l.id, l.codigo, l.nombre, l.direccion, l.responsable, l.activo,
           ISNULL(l.huellero_activo, 1) AS huelleroActivo,
-          ISNULL(l.firma_activa, 1) AS firmaActiva
+          ISNULL(l.firma_activa, 1) AS firmaActiva,
+          ISNULL(l.padron_activo, 0) AS padronActivo,
+          ISNULL(l.tickets_auto_activo, 0) AS ticketsAutoActivo,
+          ISNULL(l.regularizar_tercero_activo, 0) AS regularizarTerceroActivo
         FROM dbo.locales l
         WHERE l.activo = 1
         ORDER BY l.nombre ASC`,
@@ -4812,6 +5541,9 @@ export class DistintivoService {
       responsable: l.responsable ? String(l.responsable) : null,
       huelleroActivo: this.toBool(l.huelleroActivo),
       firmaActiva: this.toBool(l.firmaActiva),
+      padronActivo: this.toBool(l.padronActivo),
+      ticketsAutoActivo: this.toBool(l.ticketsAutoActivo),
+      regularizarTerceroActivo: this.toBool(l.regularizarTerceroActivo),
     }));
   }
 
@@ -4825,7 +5557,10 @@ export class DistintivoService {
     const prevRows = await this.prisma.$queryRaw<any[]>(
       Prisma.sql`SELECT TOP 1 id, codigo, nombre,
           ISNULL(huellero_activo, 1) AS huelleroActivo,
-          ISNULL(firma_activa, 1) AS firmaActiva
+          ISNULL(firma_activa, 1) AS firmaActiva,
+          ISNULL(padron_activo, 0) AS padronActivo,
+          ISNULL(tickets_auto_activo, 0) AS ticketsAutoActivo,
+          ISNULL(regularizar_tercero_activo, 0) AS regularizarTerceroActivo
         FROM dbo.locales
         WHERE id = ${localId} AND activo = 1`,
     );
@@ -4838,11 +5573,24 @@ export class DistintivoService {
       dto.huelleroActivo !== undefined ? dto.huelleroActivo : this.toBool(prev.huelleroActivo);
     const nuevaFirma =
       dto.firmaActiva !== undefined ? dto.firmaActiva : this.toBool(prev.firmaActiva);
+    const nuevoPadron =
+      dto.padronActivo !== undefined ? dto.padronActivo : this.toBool(prev.padronActivo);
+    const nuevoTicketsAuto =
+      dto.ticketsAutoActivo !== undefined
+        ? dto.ticketsAutoActivo
+        : this.toBool(prev.ticketsAutoActivo);
+    const nuevoRegularizarTercero =
+      dto.regularizarTerceroActivo !== undefined
+        ? dto.regularizarTerceroActivo
+        : this.toBool(prev.regularizarTerceroActivo);
 
     await this.prisma.$executeRaw(
       Prisma.sql`UPDATE dbo.locales
         SET huellero_activo = ${nuevoHuellero ? 1 : 0},
             firma_activa = ${nuevaFirma ? 1 : 0},
+            padron_activo = ${nuevoPadron ? 1 : 0},
+            tickets_auto_activo = ${nuevoTicketsAuto ? 1 : 0},
+            regularizar_tercero_activo = ${nuevoRegularizarTercero ? 1 : 0},
             updated_at = GETDATE()
         WHERE id = ${localId}`,
     );
@@ -4857,10 +5605,16 @@ export class DistintivoService {
         anterior: {
           huelleroActivo: this.toBool(prev.huelleroActivo),
           firmaActiva: this.toBool(prev.firmaActiva),
+          padronActivo: this.toBool(prev.padronActivo),
+          ticketsAutoActivo: this.toBool(prev.ticketsAutoActivo),
+          regularizarTerceroActivo: this.toBool(prev.regularizarTerceroActivo),
         },
         nuevo: {
           huelleroActivo: nuevoHuellero,
           firmaActiva: nuevaFirma,
+          padronActivo: nuevoPadron,
+          ticketsAutoActivo: nuevoTicketsAuto,
+          regularizarTerceroActivo: nuevoRegularizarTercero,
         },
       },
       ipAddress,
@@ -4873,7 +5627,897 @@ export class DistintivoService {
       nombre: String(prev.nombre),
       huelleroActivo: nuevoHuellero,
       firmaActiva: nuevaFirma,
+      padronActivo: nuevoPadron,
+      ticketsAutoActivo: nuevoTicketsAuto,
+      regularizarTerceroActivo: nuevoRegularizarTercero,
     };
+  }
+
+  async listarMisTickets(
+    userId?: string,
+    estadoFiltro?: 'TODOS' | 'DISPONIBLE' | 'BLOQUEADO' | 'USADO',
+  ) {
+    const uid = Number(userId);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      throw new BadRequestException('Usuario no identificado para consultar tickets.');
+    }
+    const estado = estadoFiltro && ['TODOS', 'DISPONIBLE', 'BLOQUEADO', 'USADO'].includes(estadoFiltro)
+      ? estadoFiltro
+      : 'TODOS';
+
+    const [rows, resumenRows] = await Promise.all([
+      this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT
+            t.id, t.numero_ticket, t.numero_orden, t.estado, t.entrega_id,
+            t.usado_at, t.created_at,
+            t.lote_uid, t.lote_tipo, t.lote_etiqueta,
+            e.codigo AS entrega_codigo,
+            e.nombre_completo AS colegiado_nombre,
+            e.cip AS colegiado_cip,
+            e.dni AS colegiado_dni
+          FROM dbo.distintivo_usuario_tickets t
+          LEFT JOIN dbo.distintivo_entregas e ON e.id = t.entrega_id
+          WHERE t.usuario_id = ${uid}
+            ${estado !== 'TODOS' ? Prisma.sql`AND t.estado = ${estado}` : Prisma.empty}
+          ORDER BY
+            CASE WHEN t.estado = 'DISPONIBLE' THEN 0 WHEN t.estado = 'BLOQUEADO' THEN 1 ELSE 2 END ASC,
+            ISNULL(t.numero_orden, 9223372036854775807) ASC,
+            t.id ASC`,
+      ),
+      this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT
+            SUM(CASE WHEN estado = 'DISPONIBLE' THEN 1 ELSE 0 END) AS disponibles,
+            SUM(CASE WHEN estado = 'BLOQUEADO' THEN 1 ELSE 0 END) AS bloqueados,
+            SUM(CASE WHEN estado = 'USADO' THEN 1 ELSE 0 END) AS usados
+          FROM dbo.distintivo_usuario_tickets
+          WHERE usuario_id = ${uid}`,
+      ),
+    ]);
+
+    const disponiblesCount = this.toNum(resumenRows?.[0]?.disponibles, 0);
+    const bloqueadosCount = this.toNum(resumenRows?.[0]?.bloqueados, 0);
+    const usadosCount = this.toNum(resumenRows?.[0]?.usados, 0);
+    const siguienteRow = (rows || []).find((r) => String(r.estado) === 'DISPONIBLE') || null;
+    let siguienteTicket = siguienteRow
+      ? { id: this.toNum(siguienteRow.id), numeroTicket: String(siguienteRow.numero_ticket) }
+      : null;
+
+    if (!siguienteTicket && disponiblesCount > 0) {
+      const nextRows = await this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT TOP 1 id, numero_ticket
+          FROM dbo.distintivo_usuario_tickets
+          WHERE usuario_id = ${uid} AND estado = 'DISPONIBLE'
+          ORDER BY ISNULL(numero_orden, 9223372036854775807) ASC, id ASC`,
+      );
+      if (nextRows?.[0]) {
+        siguienteTicket = {
+          id: this.toNum(nextRows[0].id),
+          numeroTicket: String(nextRows[0].numero_ticket),
+        };
+      }
+    }
+
+    const lotesMap = new Map<
+      string,
+      {
+        loteUid: string;
+        loteTipo: 'RANGO' | 'INDIVIDUAL';
+        etiqueta: string;
+        total: number;
+        disponibles: number;
+        usados: number;
+        bloqueados: number;
+        puedeEliminar: boolean;
+        createdAt: string | null;
+      }
+    >();
+
+    for (const r of rows || []) {
+      const key = r.lote_uid ? String(r.lote_uid) : `SINGLE-${r.id}`;
+      const existing = lotesMap.get(key);
+      const st = String(r.estado);
+      if (!existing) {
+        lotesMap.set(key, {
+          loteUid: key,
+          loteTipo: r.lote_tipo === 'RANGO' ? 'RANGO' : 'INDIVIDUAL',
+          etiqueta: r.lote_etiqueta ? String(r.lote_etiqueta) : String(r.numero_ticket),
+          total: 1,
+          disponibles: st === 'DISPONIBLE' ? 1 : 0,
+          usados: st === 'USADO' ? 1 : 0,
+          bloqueados: st === 'BLOQUEADO' ? 1 : 0,
+          puedeEliminar: st !== 'USADO',
+          createdAt: r.created_at ? this.toLimaIso(r.created_at) : null,
+        });
+      } else {
+        existing.total += 1;
+        if (st === 'DISPONIBLE') existing.disponibles += 1;
+        else if (st === 'USADO') {
+          existing.usados += 1;
+          existing.puedeEliminar = false;
+        } else if (st === 'BLOQUEADO') {
+          existing.bloqueados += 1;
+        }
+      }
+    }
+
+    return {
+      disponiblesCount,
+      bloqueadosCount,
+      usadosCount,
+      siguienteTicket,
+      lotes: Array.from(lotesMap.values()),
+      items: (rows || []).map((r) => ({
+        id: this.toNum(r.id),
+        numeroTicket: String(r.numero_ticket),
+        estado: String(r.estado) as 'DISPONIBLE' | 'BLOQUEADO' | 'USADO',
+        entregaId: r.entrega_id ? this.toNum(r.entrega_id) : null,
+        entregaCodigo: r.entrega_codigo ? String(r.entrega_codigo) : null,
+        colegiadoNombre: r.colegiado_nombre ? String(r.colegiado_nombre) : null,
+        colegiadoCip: r.colegiado_cip ? String(r.colegiado_cip) : null,
+        usadoAt: r.usado_at ? this.toLimaIso(r.usado_at) : null,
+        createdAt: r.created_at ? this.toLimaIso(r.created_at) : null,
+      })),
+    };
+  }
+
+  async registrarMisTickets(
+    dto: {
+      modo: 'RANGO' | 'INDIVIDUAL';
+      desde?: string;
+      hasta?: string;
+      prefijo?: string;
+      numeros?: string[];
+    },
+    userId?: string,
+    ip?: string,
+    userAgent?: string,
+  ) {
+    const uid = Number(userId);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      throw new BadRequestException('Usuario no identificado para registrar tickets.');
+    }
+
+    const candidatos: Array<{ numeroTicket: string; numeroOrden: number | null }> = [];
+    const vistos = new Set<string>();
+
+    if (dto.modo === 'RANGO') {
+      const desdeStr = String(dto.desde || '').trim();
+      const hastaStr = String(dto.hasta || '').trim();
+      const prefijo = String(dto.prefijo || '').trim();
+      if (prefijo && !/^[A-Za-z0-9-]+$/.test(prefijo)) {
+        throw new BadRequestException('El prefijo solo debe contener letras, números o guiones.');
+      }
+      if (!/^\d+$/.test(desdeStr) || !/^\d+$/.test(hastaStr)) {
+        throw new BadRequestException('Para rango, "Desde" y "Hasta" deben ser números enteros positivos.');
+      }
+      const nDesde = Number(desdeStr);
+      const nHasta = Number(hastaStr);
+      if (nDesde < 1 || nHasta < nDesde) {
+        throw new BadRequestException('El rango es inválido: "Hasta" debe ser mayor o igual a "Desde".');
+      }
+      const cantidad = nHasta - nDesde + 1;
+      if (cantidad > 2000) {
+        throw new BadRequestException('Solo puede registrar hasta 2,000 tickets por rango.');
+      }
+      const padWidth = desdeStr.length > 1 && desdeStr.startsWith('0') ? desdeStr.length : 0;
+      for (let n = nDesde; n <= nHasta; n++) {
+        const numFmt = padWidth > 0 ? String(n).padStart(padWidth, '0') : String(n);
+        const numeroTicket = `${prefijo}${numFmt}`;
+        if (numeroTicket.length > 50) {
+          throw new BadRequestException('El número de ticket generado excede los 50 caracteres.');
+        }
+        if (!vistos.has(numeroTicket)) {
+          vistos.add(numeroTicket);
+          candidatos.push({ numeroTicket, numeroOrden: n });
+        }
+      }
+    } else {
+      const lista = Array.isArray(dto.numeros) ? dto.numeros : [];
+      for (const raw of lista) {
+        const limpio = String(raw || '').trim();
+        if (!limpio) continue;
+        if (!/^[A-Za-z0-9-]+$/.test(limpio)) {
+          throw new BadRequestException(
+            `El ticket "${limpio}" solo debe contener letras, números o guiones.`,
+          );
+        }
+        if (!vistos.has(limpio)) {
+          vistos.add(limpio);
+          const orden = /^\d+$/.test(limpio) && Number(limpio) <= Number.MAX_SAFE_INTEGER
+            ? Number(limpio)
+            : null;
+          candidatos.push({ numeroTicket: limpio, numeroOrden: orden });
+        }
+      }
+      if (candidatos.length === 0) {
+        throw new BadRequestException('Debe ingresar al menos un número de ticket válido.');
+      }
+      if (candidatos.length > 500) {
+        throw new BadRequestException('Solo puede registrar hasta 500 tickets individuales por vez.');
+      }
+    }
+
+    const todosNumeros = candidatos.map((c) => c.numeroTicket);
+    const campana = await this.obtenerCampanaActiva();
+
+    const [existentesPool, existentesEntregas] = await Promise.all([
+      this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT numero_ticket
+          FROM dbo.distintivo_usuario_tickets
+          WHERE numero_ticket IN (${Prisma.join(todosNumeros)})`,
+      ),
+      this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT numero_vale
+          FROM dbo.distintivo_entregas
+          WHERE campana_id = ${campana.id}
+            AND estado <> 'ANULADO'
+            AND numero_vale IN (${Prisma.join(todosNumeros)})`,
+      ),
+    ]);
+
+    const ocupados = new Set<string>([
+      ...(existentesPool || []).map((r) => String(r.numero_ticket)),
+      ...(existentesEntregas || []).map((r) => String(r.numero_vale)),
+    ]);
+
+    if (ocupados.size > 0) {
+      const muestra = Array.from(ocupados).slice(0, 5).join(', ');
+      throw new ConflictException(
+        `Los siguientes tickets ya están registrados o en uso: ${muestra}${ocupados.size > 5 ? ` (y ${ocupados.size - 5} más)` : ''}.`,
+      );
+    }
+
+    const rangoLoteUid = dto.modo === 'RANGO' ? crypto.randomUUID() : null;
+    const rangoEtiqueta =
+      dto.modo === 'RANGO'
+        ? `${candidatos[0]?.numeroTicket} – ${candidatos[candidatos.length - 1]?.numeroTicket}`
+        : null;
+
+    await this.prisma.$transaction(
+      async (tx) => {
+        const CHUNK_SIZE = 100;
+        for (let i = 0; i < candidatos.length; i += CHUNK_SIZE) {
+          const chunk = candidatos.slice(i, i + CHUNK_SIZE);
+          const valueTuples = chunk.map((c) => {
+            const loteUid = rangoLoteUid || crypto.randomUUID();
+            const loteTipo = dto.modo === 'RANGO' ? 'RANGO' : 'INDIVIDUAL';
+            const loteEtiqueta = rangoEtiqueta || c.numeroTicket;
+            return Prisma.sql`(
+              ${uid}, ${c.numeroTicket}, ${c.numeroOrden}, 'DISPONIBLE',
+              ${loteUid}, ${loteTipo}, ${loteEtiqueta}
+            )`;
+          });
+          await tx.$executeRaw(
+            Prisma.sql`INSERT INTO dbo.distintivo_usuario_tickets (
+                usuario_id, numero_ticket, numero_orden, estado,
+                lote_uid, lote_tipo, lote_etiqueta
+              )
+              VALUES ${Prisma.join(valueTuples)}`,
+          );
+        }
+      },
+      { timeout: 30000, maxWait: 10000 },
+    );
+
+    await this.auditService.log({
+      userId: String(uid),
+      action: 'CREATE',
+      entity: 'distintivo_usuario_ticket',
+      entityId: String(uid),
+      changes: {
+        modo: dto.modo,
+        cantidad: candidatos.length,
+        primero: candidatos[0]?.numeroTicket,
+        ultimo: candidatos[candidatos.length - 1]?.numeroTicket,
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return {
+      registrados: candidatos.length,
+      primero: candidatos[0]?.numeroTicket,
+      ultimo: candidatos[candidatos.length - 1]?.numeroTicket,
+    };
+  }
+
+  async validarMisTicketsDisponibles(dto: {
+    modo: 'RANGO' | 'INDIVIDUAL';
+    desde?: string;
+    hasta?: string;
+    prefijo?: string;
+    numeros?: string[];
+  }) {
+    const candidatos: string[] = [];
+    const vistos = new Set<string>();
+
+    if (dto.modo === 'RANGO') {
+      const desdeStr = String(dto.desde || '').trim();
+      const hastaStr = String(dto.hasta || '').trim();
+      const prefijo = String(dto.prefijo || '').trim();
+      if (!/^\d+$/.test(desdeStr) || !/^\d+$/.test(hastaStr)) {
+        return {
+          disponible: false,
+          totalCandidatos: 0,
+          ocupados: [] as string[],
+          mensaje: 'Ingrese números enteros válidos en Desde y Hasta.',
+        };
+      }
+      const nDesde = Number(desdeStr);
+      const nHasta = Number(hastaStr);
+      if (nDesde < 1 || nHasta < nDesde || nHasta - nDesde + 1 > 2000) {
+        return {
+          disponible: false,
+          totalCandidatos: 0,
+          ocupados: [] as string[],
+          mensaje: 'El rango debe ser válido (Hasta >= Desde, máximo 2,000 tickets).',
+        };
+      }
+      const padWidth = desdeStr.length > 1 && desdeStr.startsWith('0') ? desdeStr.length : 0;
+      for (let n = nDesde; n <= nHasta; n++) {
+        const numFmt = padWidth > 0 ? String(n).padStart(padWidth, '0') : String(n);
+        const numeroTicket = `${prefijo}${numFmt}`;
+        if (!vistos.has(numeroTicket)) {
+          vistos.add(numeroTicket);
+          candidatos.push(numeroTicket);
+        }
+      }
+    } else {
+      const lista = Array.isArray(dto.numeros) ? dto.numeros : [];
+      for (const raw of lista) {
+        const limpio = String(raw || '').trim();
+        if (!limpio || !/^[A-Za-z0-9-]+$/.test(limpio)) continue;
+        if (!vistos.has(limpio)) {
+          vistos.add(limpio);
+          candidatos.push(limpio);
+        }
+      }
+      if (candidatos.length === 0 || candidatos.length > 500) {
+        return {
+          disponible: false,
+          totalCandidatos: 0,
+          ocupados: [] as string[],
+          mensaje: 'Ingrese al menos un número de ticket válido (máximo 500).',
+        };
+      }
+    }
+
+    const campana = await this.obtenerCampanaActiva();
+    const [existentesPool, existentesEntregas] = await Promise.all([
+      this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT numero_ticket
+          FROM dbo.distintivo_usuario_tickets
+          WHERE numero_ticket IN (${Prisma.join(candidatos)})`,
+      ),
+      this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT numero_vale
+          FROM dbo.distintivo_entregas
+          WHERE campana_id = ${campana.id}
+            AND estado <> 'ANULADO'
+            AND numero_vale IN (${Prisma.join(candidatos)})`,
+      ),
+    ]);
+
+    const ocupados = Array.from(
+      new Set<string>([
+        ...(existentesPool || []).map((r) => String(r.numero_ticket)),
+        ...(existentesEntregas || []).map((r) => String(r.numero_vale)),
+      ]),
+    );
+
+    if (ocupados.length > 0) {
+      const muestra = ocupados.slice(0, 6).join(', ');
+      return {
+        disponible: false,
+        totalCandidatos: candidatos.length,
+        ocupados,
+        mensaje: `Ya están registrados o en uso: ${muestra}${ocupados.length > 6 ? ` (y ${ocupados.length - 6} más)` : ''}. No se pueden registrar.`,
+      };
+    }
+
+    return {
+      disponible: true,
+      totalCandidatos: candidatos.length,
+      ocupados: [] as string[],
+      mensaje: `✓ ${candidatos.length} ticket(s) disponibles para registrar.`,
+    };
+  }
+
+  async actualizarMiTicket(
+    ticketId: number,
+    dto: { numeroTicket: string },
+    userId?: string,
+    ip?: string,
+    userAgent?: string,
+  ) {
+    const uid = Number(userId);
+    const nuevoNum = String(dto.numeroTicket || '').trim();
+    if (!nuevoNum || !/^[A-Za-z0-9-]+$/.test(nuevoNum)) {
+      throw new BadRequestException('Número de ticket inválido.');
+    }
+
+    const rows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 id, usuario_id, numero_ticket, estado
+        FROM dbo.distintivo_usuario_tickets
+        WHERE id = ${ticketId}`,
+    );
+    const tkt = rows?.[0];
+    if (!tkt || this.toNum(tkt.usuario_id) !== uid) {
+      throw new NotFoundException('El ticket indicado no existe para su usuario.');
+    }
+    if (String(tkt.estado) !== 'DISPONIBLE') {
+      throw new ConflictException('No se puede editar un ticket que ya fue utilizado en una entrega.');
+    }
+
+    if (String(tkt.numero_ticket) !== nuevoNum) {
+      const campana = await this.obtenerCampanaActiva();
+      const [dupPool, dupEnt] = await Promise.all([
+        this.prisma.$queryRaw<any[]>(
+          Prisma.sql`SELECT TOP 1 id FROM dbo.distintivo_usuario_tickets
+            WHERE numero_ticket = ${nuevoNum} AND id <> ${ticketId}`,
+        ),
+        this.prisma.$queryRaw<any[]>(
+          Prisma.sql`SELECT TOP 1 id FROM dbo.distintivo_entregas
+            WHERE campana_id = ${campana.id} AND estado = 'ENTREGADO' AND numero_vale = ${nuevoNum}`,
+        ),
+      ]);
+      if (dupPool?.length > 0 || dupEnt?.length > 0) {
+        throw new ConflictException(`El número de ticket "${nuevoNum}" ya se encuentra registrado.`);
+      }
+    }
+
+    const orden = /^\d+$/.test(nuevoNum) && Number(nuevoNum) <= Number.MAX_SAFE_INTEGER
+      ? Number(nuevoNum)
+      : null;
+
+    await this.prisma.$executeRaw(
+      Prisma.sql`UPDATE dbo.distintivo_usuario_tickets
+        SET numero_ticket = ${nuevoNum},
+            numero_orden = ${orden},
+            updated_at = GETDATE()
+        WHERE id = ${ticketId} AND usuario_id = ${uid} AND estado = 'DISPONIBLE'`,
+    );
+
+    await this.auditService.log({
+      userId: String(uid),
+      action: 'UPDATE',
+      entity: 'distintivo_usuario_ticket',
+      entityId: String(ticketId),
+      changes: { anterior: String(tkt.numero_ticket), nuevo: nuevoNum },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return { id: ticketId, numeroTicket: nuevoNum };
+  }
+
+  async eliminarMiTicket(
+    ticketId: number,
+    userId?: string,
+    ip?: string,
+    userAgent?: string,
+  ) {
+    const uid = Number(userId);
+    const rows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 id, usuario_id, numero_ticket, estado
+        FROM dbo.distintivo_usuario_tickets
+        WHERE id = ${ticketId}`,
+    );
+    const tkt = rows?.[0];
+    if (!tkt || this.toNum(tkt.usuario_id) !== uid) {
+      throw new NotFoundException('El ticket indicado no existe para su usuario.');
+    }
+    if (String(tkt.estado) !== 'DISPONIBLE') {
+      throw new ConflictException('No se puede eliminar un ticket que ya fue utilizado en una entrega.');
+    }
+
+    await this.prisma.$executeRaw(
+      Prisma.sql`DELETE FROM dbo.distintivo_usuario_tickets
+        WHERE id = ${ticketId} AND usuario_id = ${uid} AND estado = 'DISPONIBLE'`,
+    );
+
+    await this.auditService.log({
+      userId: String(uid),
+      action: 'DELETE',
+      entity: 'distintivo_usuario_ticket',
+      entityId: String(ticketId),
+      changes: { numeroTicket: String(tkt.numero_ticket) },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return { eliminado: true, id: ticketId };
+  }
+
+  async eliminarMiLoteTickets(
+    loteUid: string,
+    userId?: string,
+    ip?: string,
+    userAgent?: string,
+  ) {
+    const uid = Number(userId);
+    const key = String(loteUid || '').trim();
+    if (!key) {
+      throw new BadRequestException('Identificador de rango/ticket inválido.');
+    }
+
+    const rows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT id, numero_ticket, estado, lote_etiqueta
+        FROM dbo.distintivo_usuario_tickets
+        WHERE usuario_id = ${uid}
+          AND ISNULL(lote_uid, 'SINGLE-' + CAST(id AS VARCHAR(36))) = ${key}`,
+    );
+
+    if (!rows || rows.length === 0) {
+      throw new NotFoundException('El rango o ticket indicado no existe para su usuario.');
+    }
+
+    const usados = rows.filter((r) => String(r.estado) === 'USADO').length;
+    if (usados > 0) {
+      throw new ConflictException(
+        'No se puede eliminar este rango porque ya se utilizó al menos un ticket del mismo.',
+      );
+    }
+
+    await this.prisma.$executeRaw(
+      Prisma.sql`DELETE FROM dbo.distintivo_usuario_tickets
+        WHERE usuario_id = ${uid}
+          AND ISNULL(lote_uid, 'SINGLE-' + CAST(id AS VARCHAR(36))) = ${key}
+          AND estado <> 'USADO'`,
+    );
+
+    await this.auditService.log({
+      userId: String(uid),
+      action: 'DELETE',
+      entity: 'distintivo_usuario_ticket_lote',
+      entityId: key,
+      changes: {
+        etiqueta: rows[0]?.lote_etiqueta || rows[0]?.numero_ticket,
+        eliminados: rows.length,
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return { eliminado: true, loteUid: key, eliminados: rows.length };
+  }
+
+  async listarTicketsAdmin(
+    usuarioIdFiltro?: number,
+    estadoFiltro?: 'TODOS' | 'DISPONIBLE' | 'BLOQUEADO' | 'USADO',
+  ) {
+    const estado =
+      estadoFiltro && ['TODOS', 'DISPONIBLE', 'BLOQUEADO', 'USADO'].includes(estadoFiltro)
+        ? estadoFiltro
+        : 'TODOS';
+
+    const [rows, usuariosRows] = await Promise.all([
+      this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT
+            t.id, t.usuario_id, t.numero_ticket, t.numero_orden, t.estado, t.entrega_id,
+            t.usado_at, t.created_at,
+            u.username AS usuario_username,
+            ISNULL(u.nombre_completo, u.username) AS usuario_nombre,
+            e.codigo AS entrega_codigo,
+            e.nombre_completo AS colegiado_nombre,
+            e.cip AS colegiado_cip,
+            e.dni AS colegiado_dni
+          FROM dbo.distintivo_usuario_tickets t
+          LEFT JOIN dbo.usuarios u ON u.id = t.usuario_id
+          LEFT JOIN dbo.distintivo_entregas e ON e.id = t.entrega_id
+          WHERE 1 = 1
+            ${usuarioIdFiltro ? Prisma.sql`AND t.usuario_id = ${usuarioIdFiltro}` : Prisma.empty}
+            ${estado !== 'TODOS' ? Prisma.sql`AND t.estado = ${estado}` : Prisma.empty}
+          ORDER BY
+            t.usuario_id ASC,
+            CASE WHEN t.estado = 'DISPONIBLE' THEN 0 WHEN t.estado = 'BLOQUEADO' THEN 1 ELSE 2 END ASC,
+            ISNULL(t.numero_orden, 9223372036854775807) ASC,
+            t.id ASC`,
+      ),
+      this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT DISTINCT
+            u.id, u.username,
+            ISNULL(u.nombre_completo, u.username) AS nombre_completo
+          FROM dbo.distintivo_usuario_tickets t
+          INNER JOIN dbo.usuarios u ON u.id = t.usuario_id
+          ORDER BY nombre_completo ASC`,
+      ),
+    ]);
+
+    return {
+      items: (rows || []).map((r) => ({
+        id: this.toNum(r.id),
+        usuarioId: this.toNum(r.usuario_id),
+        usuarioUsername: r.usuario_username ? String(r.usuario_username) : '',
+        usuarioNombre: r.usuario_nombre ? String(r.usuario_nombre) : `Usuario #${r.usuario_id}`,
+        numeroTicket: String(r.numero_ticket),
+        estado: String(r.estado) as 'DISPONIBLE' | 'BLOQUEADO' | 'USADO',
+        entregaId: r.entrega_id ? this.toNum(r.entrega_id) : null,
+        entregaCodigo: r.entrega_codigo ? String(r.entrega_codigo) : null,
+        colegiadoNombre: r.colegiado_nombre ? String(r.colegiado_nombre) : null,
+        colegiadoCip: r.colegiado_cip ? String(r.colegiado_cip) : null,
+        colegiadoDni: r.colegiado_dni ? String(r.colegiado_dni) : null,
+        usadoAt: r.usado_at ? new Date(r.usado_at).toISOString() : null,
+        createdAt: r.created_at ? new Date(r.created_at).toISOString() : null,
+      })),
+      usuarios: (usuariosRows || []).map((u) => ({
+        id: this.toNum(u.id),
+        username: String(u.username || ''),
+        nombreCompleto: String(u.nombre_completo || u.username || ''),
+      })),
+    };
+  }
+
+  async actualizarTicketAdmin(
+    ticketId: number,
+    dto: { numeroTicket: string },
+    adminUserId?: string,
+    ip?: string,
+    userAgent?: string,
+  ) {
+    const nuevoNum = String(dto.numeroTicket || '').trim();
+    if (!nuevoNum || !/^[A-Za-z0-9-]+$/.test(nuevoNum)) {
+      throw new BadRequestException('Número de ticket inválido.');
+    }
+
+    const rows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 id, usuario_id, numero_ticket, estado, entrega_id
+        FROM dbo.distintivo_usuario_tickets
+        WHERE id = ${ticketId}`,
+    );
+    const tkt = rows?.[0];
+    if (!tkt) {
+      throw new NotFoundException('El ticket indicado no existe.');
+    }
+
+    if (String(tkt.numero_ticket) !== nuevoNum) {
+      const [dupTicket, dupEntrega] = await Promise.all([
+        this.prisma.$queryRaw<any[]>(
+          Prisma.sql`SELECT TOP 1 id FROM dbo.distintivo_usuario_tickets WHERE numero_ticket = ${nuevoNum} AND id <> ${ticketId}`,
+        ),
+        this.prisma.$queryRaw<any[]>(
+          Prisma.sql`SELECT TOP 1 id FROM dbo.distintivo_entregas WHERE numero_vale = ${nuevoNum} AND estado <> 'ANULADO' AND id <> ${this.toNum(tkt.entrega_id, -1)}`,
+        ),
+      ]);
+      if (dupTicket?.length > 0 || dupEntrega?.length > 0) {
+        throw new ConflictException(`El ticket ${nuevoNum} ya está registrado o utilizado.`);
+      }
+    }
+
+    const orden = /^\d+$/.test(nuevoNum) ? Number(nuevoNum) : null;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw(
+        Prisma.sql`UPDATE dbo.distintivo_usuario_tickets
+          SET numero_ticket = ${nuevoNum},
+              numero_orden = ${orden},
+              updated_at = GETDATE()
+          WHERE id = ${ticketId}`,
+      );
+      if (tkt.entrega_id) {
+        await tx.$executeRaw(
+          Prisma.sql`UPDATE dbo.distintivo_entregas
+            SET numero_vale = ${nuevoNum},
+                updated_at = GETDATE()
+            WHERE id = ${this.toNum(tkt.entrega_id)}`,
+        );
+      }
+    });
+
+    await this.auditService.log({
+      userId: String(adminUserId || ''),
+      action: 'UPDATE',
+      entity: 'distintivo_usuario_ticket',
+      entityId: String(ticketId),
+      changes: {
+        subAction: 'ADMIN_ACTUALIZAR_TICKET',
+        anterior: String(tkt.numero_ticket),
+        nuevo: nuevoNum,
+        entregaIdSincronizada: tkt.entrega_id ? this.toNum(tkt.entrega_id) : null,
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return { id: ticketId, numeroTicket: nuevoNum };
+  }
+
+  async actualizarNumeroValeEntrega(
+    entregaId: number,
+    numeroVale: string,
+    adminUserId?: string,
+    ip?: string,
+    userAgent?: string,
+  ) {
+    const nuevoNum = String(numeroVale || '').trim();
+    if (!nuevoNum || !/^[A-Za-z0-9-]+$/.test(nuevoNum)) {
+      throw new BadRequestException('Número de ticket/vale inválido.');
+    }
+
+    const rows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 id, codigo, campana_id, numero_vale, estado
+        FROM dbo.distintivo_entregas
+        WHERE id = ${entregaId}`,
+    );
+    const entrega = rows?.[0];
+    if (!entrega) {
+      throw new NotFoundException('La entrega indicada no existe.');
+    }
+
+    const anterior = entrega.numero_vale ? String(entrega.numero_vale) : null;
+    if (anterior !== nuevoNum) {
+      const [dupEntrega, dupTicket] = await Promise.all([
+        this.prisma.$queryRaw<any[]>(
+          Prisma.sql`SELECT TOP 1 id FROM dbo.distintivo_entregas
+            WHERE campana_id = ${this.toNum(entrega.campana_id)}
+              AND numero_vale = ${nuevoNum}
+              AND estado <> 'ANULADO'
+              AND id <> ${entregaId}`,
+        ),
+        this.prisma.$queryRaw<any[]>(
+          Prisma.sql`SELECT TOP 1 id FROM dbo.distintivo_usuario_tickets
+            WHERE numero_ticket = ${nuevoNum}
+              AND ISNULL(entrega_id, -1) <> ${entregaId}`,
+        ),
+      ]);
+      if (dupEntrega?.length > 0 || dupTicket?.length > 0) {
+        throw new ConflictException(`El ticket/vale ${nuevoNum} ya está registrado o utilizado.`);
+      }
+    }
+
+    const orden = /^\d+$/.test(nuevoNum) ? Number(nuevoNum) : null;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw(
+        Prisma.sql`UPDATE dbo.distintivo_entregas
+          SET numero_vale = ${nuevoNum},
+              updated_at = GETDATE()
+          WHERE id = ${entregaId}`,
+      );
+      await tx.$executeRaw(
+        Prisma.sql`UPDATE dbo.distintivo_usuario_tickets
+          SET numero_ticket = ${nuevoNum},
+              numero_orden = ${orden},
+              updated_at = GETDATE()
+          WHERE entrega_id = ${entregaId}`,
+      );
+    });
+
+    await this.auditService.log({
+      userId: String(adminUserId || ''),
+      action: 'UPDATE',
+      entity: 'distintivo_entrega',
+      entityId: String(entregaId),
+      changes: {
+        subAction: 'ADMIN_ACTUALIZAR_TICKET_ENTREGA',
+        codigo: String(entrega.codigo),
+        anterior,
+        nuevo: nuevoNum,
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return { id: entregaId, numeroVale: nuevoNum };
+  }
+
+  async actualizarNumeroPadronEntrega(
+    entregaId: number,
+    numeroPadron: string,
+    adminUserId?: string,
+    ip?: string,
+    userAgent?: string,
+  ) {
+    const nuevoPadron = String(numeroPadron || '').trim();
+    if (!nuevoPadron || !/^[A-Za-z0-9-]+$/.test(nuevoPadron)) {
+      throw new BadRequestException('Número de padrón inválido.');
+    }
+
+    const rows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 id, codigo, campana_id, local_id, numero_padron, estado
+        FROM dbo.distintivo_entregas
+        WHERE id = ${entregaId}`,
+    );
+    const entrega = rows?.[0];
+    if (!entrega) {
+      throw new NotFoundException('La entrega indicada no existe.');
+    }
+
+    const anterior = entrega.numero_padron ? String(entrega.numero_padron) : null;
+    if (anterior !== nuevoPadron) {
+      const localId = entrega.local_id !== null && entrega.local_id !== undefined
+        ? this.toNum(entrega.local_id)
+        : null;
+      const dupPadron = await this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT TOP 1 id, codigo, cip, nombre_completo
+          FROM dbo.distintivo_entregas
+          WHERE campana_id = ${this.toNum(entrega.campana_id)}
+            AND numero_padron = ${nuevoPadron}
+            AND estado <> 'ANULADO'
+            AND id <> ${entregaId}
+            ${localId !== null ? Prisma.sql`AND local_id = ${localId}` : Prisma.sql`AND local_id IS NULL`}`,
+      );
+      if (dupPadron?.length > 0) {
+        throw new ConflictException(
+          `El N° de Padrón "${nuevoPadron}" ya está registrado en este local en la entrega ${dupPadron[0].codigo} (${dupPadron[0].nombre_completo}, CIP ${dupPadron[0].cip}).`,
+        );
+      }
+    }
+
+    try {
+      await this.prisma.$executeRaw(
+        Prisma.sql`UPDATE dbo.distintivo_entregas
+          SET numero_padron = ${nuevoPadron},
+              updated_at = GETDATE()
+          WHERE id = ${entregaId}`,
+      );
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (msg.includes('UQ_distintivo_entregas_numero_padron') || msg.includes('2601') || msg.includes('2627')) {
+        throw new ConflictException(`El N° de Padrón "${nuevoPadron}" ya está registrado en otra entrega.`);
+      }
+      throw err;
+    }
+
+    await this.auditService.log({
+      userId: String(adminUserId || ''),
+      action: 'UPDATE',
+      entity: 'distintivo_entrega',
+      entityId: String(entregaId),
+      changes: {
+        subAction: 'ADMIN_ACTUALIZAR_PADRON_ENTREGA',
+        codigo: String(entrega.codigo),
+        anterior,
+        nuevo: nuevoPadron,
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return { id: entregaId, numeroPadron: nuevoPadron };
+  }
+
+  async cambiarEstadoTicketAdmin(
+    ticketId: number,
+    dto: { estado: 'DISPONIBLE' | 'BLOQUEADO' },
+    adminUserId?: string,
+    ip?: string,
+    userAgent?: string,
+  ) {
+    const rows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 id, usuario_id, numero_ticket, estado
+        FROM dbo.distintivo_usuario_tickets
+        WHERE id = ${ticketId}`,
+    );
+    const tkt = rows?.[0];
+    if (!tkt) {
+      throw new NotFoundException('El ticket indicado no existe.');
+    }
+    if (String(tkt.estado) === 'USADO') {
+      throw new ConflictException('No se puede bloquear o desbloquear un ticket que ya fue utilizado en una entrega.');
+    }
+
+    await this.prisma.$executeRaw(
+      Prisma.sql`UPDATE dbo.distintivo_usuario_tickets
+        SET estado = ${dto.estado},
+            updated_at = GETDATE()
+        WHERE id = ${ticketId} AND estado <> 'USADO'`,
+    );
+
+    await this.auditService.log({
+      userId: String(adminUserId || ''),
+      action: 'UPDATE',
+      entity: 'distintivo_usuario_ticket',
+      entityId: String(ticketId),
+      changes: {
+        subAction: dto.estado === 'BLOQUEADO' ? 'ADMIN_BLOQUEAR_TICKET' : 'ADMIN_DESBLOQUEAR_TICKET',
+        numeroTicket: String(tkt.numero_ticket),
+        estadoAnterior: String(tkt.estado),
+        estadoNuevo: dto.estado,
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return { id: ticketId, estado: dto.estado };
   }
 
   private enmascararEmail(email: string): string {

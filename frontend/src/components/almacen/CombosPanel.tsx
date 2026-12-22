@@ -69,7 +69,6 @@ export default function CombosPanel({
         const stks: any[] = resStk.data?.data || [];
         setAlmacenes(alms);
         setProductosActivos(prods);
-        if (alms[0]) setAlmacenVistaId(alms[0].id);
         const map: Record<string, number> = {};
         for (const s of stks) {
           map[`${s.almacenId}:${s.productoId}`] = Number(s.stockActual || 0);
@@ -609,12 +608,13 @@ export default function CombosPanel({
             />
           </div>
           <div className="md:col-span-4">
-            <label className="label-field text-xs">Calcular stock en Almacén</label>
+            <label className="label-field text-xs">Filtrar y calcular stock por Almacén</label>
             <select
               value={almacenVistaId}
               onChange={(e) => setAlmacenVistaId(Number(e.target.value))}
               className="input-field bg-white text-sm"
             >
+              <option value={0}>Todos los almacenes</option>
               {almacenes.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.codigo} — {a.nombre}

@@ -12,6 +12,14 @@ export interface User {
   localNombre?: string | null;
   almacenId?: number | null;
   almacenNombre?: string | null;
+  ticketsResumen?: {
+    total: number;
+    disponibles: number;
+    usados: number;
+    bloqueados: number;
+    primero: string | null;
+    ultimo: string | null;
+  };
 }
 
 export interface Rol {
@@ -51,6 +59,14 @@ export interface UsuarioAdmin {
   localNombre?: string | null;
   almacenId?: number | null;
   almacenNombre?: string | null;
+  ticketsResumen?: {
+    total: number;
+    disponibles: number;
+    usados: number;
+    bloqueados: number;
+    primero: string | null;
+    ultimo: string | null;
+  };
 }
 
 export interface ApiResponse<T> {

@@ -77,15 +77,16 @@ export class EntregaProductoItemDto {
 }
 
 export class RegistrarEntregaDistintivoDto {
-  @ApiProperty({ example: '000125', description: 'Número de vale / ticket de entrega (obligatorio para todos los colegiados)' })
+  @ApiPropertyOptional({ example: '000125', description: 'Número de vale / ticket de entrega (se asigna automáticamente desde los tickets del usuario si se omite)' })
+  @IsOptional()
   @Transform(({ value }) => {
     const v = String(value ?? '').trim();
     return v === '' ? undefined : v;
   })
-  @IsString({ message: 'El N° de Vale es obligatorio.' })
+  @IsString({ message: 'El N° de Vale debe ser una cadena válida.' })
   @Matches(/^[A-Za-z0-9-]+$/, { message: 'El N° de Vale solo debe contener letras, números o guiones.' })
   @MaxLength(50, { message: 'El N° de Vale no debe exceder 50 caracteres.' })
-  numeroVale: string;
+  numeroVale?: string;
 
   @ApiPropertyOptional({ example: '000125', description: 'Número de padrón de entrega (obligatorio solo para Vitalicios)' })
   @IsOptional()
@@ -292,6 +293,24 @@ export class ActualizarConfigSedeDto {
   @Transform(({ value }) => value === true || value === 'true' || value === 1 || value === '1')
   @IsBoolean()
   firmaActiva?: boolean;
+
+  @ApiPropertyOptional({ example: false, description: 'Habilita la obligatoriedad del N° de Padrón para todas las entregas en la sede (sin afectar otras sedes)' })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === 1 || value === '1')
+  @IsBoolean()
+  padronActivo?: boolean;
+
+  @ApiPropertyOptional({ example: false, description: 'Activa la asignación automática de tickets por usuario en la sede (inactivo por defecto)' })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === 1 || value === '1')
+  @IsBoolean()
+  ticketsAutoActivo?: boolean;
+
+  @ApiPropertyOptional({ example: false, description: 'Permite que los operadores modifiquen si la entrega es Titular o Tercero en la sede' })
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === 1 || value === '1')
+  @IsBoolean()
+  regularizarTerceroActivo?: boolean;
 }
 
 export class SolicitarCodigoTerceroDto {
@@ -565,11 +584,22 @@ export class ListarReporteDistintivoQueryDto {
   @IsIn(['TODOS', 'TITULAR', 'TERCERO'])
   tipoEntrega?: 'TODOS' | 'TITULAR' | 'TERCERO';
 
+  @ApiPropertyOptional({ enum: ['TODOS', 'CON', 'SIN'], default: 'TODOS', description: 'Filtrar entregas con o sin carta poder adjunta' })
+  @IsOptional()
+  @IsIn(['TODOS', 'CON', 'SIN'])
+  cartaPoder?: 'TODOS' | 'CON' | 'SIN';
+
   @ApiPropertyOptional({ description: 'Buscar por código de verificación de tercero (ej. TER-XXXXXX)' })
   @IsOptional()
   @IsString()
   @MaxLength(30)
   codigoVerificacion?: string;
+
+  @ApiPropertyOptional({ description: 'Buscar por N° de Vale / Código de Ticket' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  numeroVale?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -619,4 +649,160 @@ export class HabilitarExcepcionValidacionDto {
   @MinLength(5, { message: 'La observación debe tener al menos 5 caracteres.' })
   @MaxLength(500, { message: 'La observación no debe exceder 500 caracteres.' })
   motivo: string;
+}
+
+export class ActualizarBiometriaEntregaDto {
+  @ApiPropertyOptional({ description: 'Imagen PNG en Base64 de la huella digital' })
+  @IsOptional()
+  @IsString()
+  huellaPngBase64?: string;
+
+  @ApiPropertyOptional({ description: 'Imagen PNG en Base64 de la firma manuscrita' })
+  @IsOptional()
+  @IsString()
+  firmaBase64?: string;
+}
+
+export class RegistrarTicketsUsuarioDto {
+  @ApiProperty({ enum: ['RANGO', 'INDIVIDUAL'], example: 'RANGO' })
+  @IsIn(['RANGO', 'INDIVIDUAL'])
+  modo: 'RANGO' | 'INDIVIDUAL';
+
+  @ApiPropertyOptional({ example: '001', description: 'Inicio del rango (ej. 1 o 001)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  desde?: string;
+
+  @ApiPropertyOptional({ example: '050', description: 'Fin del rango (ej. 50 o 050)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  hasta?: string;
+
+  @ApiPropertyOptional({ example: '', description: 'Prefijo opcional (ej. V-)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  prefijo?: string;
+
+  @ApiPropertyOptional({ type: [String], example: ['205', '208'], description: 'Lista de tickets individuales' })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  @MaxLength(50, { each: true })
+  numeros?: string[];
+}
+
+export class ActualizarTicketUsuarioDto {
+  @ApiProperty({ example: '000126' })
+  @Transform(({ value }) => String(value ?? '').trim())
+  @IsString()
+  @MinLength(1, { message: 'El número de ticket es obligatorio.' })
+  @Matches(/^[A-Za-z0-9-]+$/, { message: 'El número de ticket solo debe contener letras, números o guiones.' })
+  @MaxLength(50)
+  numeroTicket: string;
+}
+
+export class CambiarEstadoTicketAdminDto {
+  @ApiProperty({ enum: ['DISPONIBLE', 'BLOQUEADO'], example: 'BLOQUEADO' })
+  @IsIn(['DISPONIBLE', 'BLOQUEADO'], { message: 'El estado debe ser DISPONIBLE o BLOQUEADO.' })
+  estado: 'DISPONIBLE' | 'BLOQUEADO';
+}
+
+export class RegularizarEntregaTerceroDto {
+  @ApiPropertyOptional({ example: '41234567' })
+  @IsOptional()
+  @Transform(({ value }) => String(value ?? '').replace(/\D+/g, '').trim())
+  @IsString()
+  @MaxLength(12)
+  terceroDni?: string;
+
+  @ApiPropertyOptional({ example: 'MARIA LOPEZ QUISPE' })
+  @IsOptional()
+  @Transform(({ value }) => String(value ?? '').trim())
+  @IsString()
+  @MaxLength(200)
+  terceroNombreCompleto?: string;
+
+  @ApiPropertyOptional({ example: '984123456' })
+  @IsOptional()
+  @Transform(({ value }) => String(value ?? '').trim())
+  @IsString()
+  @MaxLength(30)
+  terceroCelular?: string;
+
+  @ApiPropertyOptional({ example: 'Hermana' })
+  @IsOptional()
+  @Transform(({ value }) => String(value ?? '').trim())
+  @IsString()
+  @MaxLength(80)
+  terceroParentesco?: string;
+
+  @ApiProperty({ description: 'Carta Poder en Base64 Data URI' })
+  @IsString()
+  cartaPoderBase64: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  cartaPoderNombre?: string;
+
+  @ApiProperty({ description: 'DNI del colegiado en Base64 Data URI' })
+  @IsString()
+  dniColegiadoBase64: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  dniColegiadoNombre?: string;
+
+  @ApiProperty({ description: 'DNI del tercero en Base64 Data URI' })
+  @IsString()
+  dniTerceroBase64: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  dniTerceroNombre?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  observaciones?: string;
+}
+
+export class HabilitarRegularizacionTerceroDto {
+  @ApiProperty({ example: true })
+  @Transform(({ value }) => value === true || value === 'true' || value === 1 || value === '1')
+  @IsBoolean()
+  habilitado: boolean;
+}
+
+export class ActualizarNumeroValeEntregaDto {
+  @ApiProperty({ example: '000126' })
+  @Transform(({ value }) => String(value ?? '').trim())
+  @IsString()
+  @MinLength(1, { message: 'El número de ticket/vale es obligatorio.' })
+  @Matches(/^[A-Za-z0-9-]+$/, {
+    message: 'El número de ticket/vale solo debe contener letras, números o guiones.',
+  })
+  @MaxLength(50)
+  numeroVale: string;
+}
+
+export class ActualizarNumeroPadronEntregaDto {
+  @ApiProperty({ example: '0015' })
+  @Transform(({ value }) => String(value ?? '').trim())
+  @IsString()
+  @MinLength(1, { message: 'El número de padrón es obligatorio.' })
+  @Matches(/^[A-Za-z0-9-]+$/, {
+    message: 'El número de padrón solo debe contener letras, números o guiones.',
+  })
+  @MaxLength(50)
+  numeroPadron: string;
 }

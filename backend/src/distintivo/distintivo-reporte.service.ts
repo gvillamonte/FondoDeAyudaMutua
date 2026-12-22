@@ -2674,4 +2674,287 @@ export class DistintivoReporteService {
     const bytes = await pdfDoc.save();
     return Buffer.from(bytes);
   }
+
+  private async obtenerTicketsFiltradosParaReporte(
+    usuarioId?: number,
+    estado?: 'TODOS' | 'DISPONIBLE' | 'BLOQUEADO' | 'USADO',
+    q?: string,
+  ) {
+    const data = await this.distintivoService.listarTicketsAdmin(usuarioId, estado);
+    const term = String(q || '').trim().toLowerCase();
+    const items = !term
+      ? data.items
+      : data.items.filter(
+          (t) =>
+            t.numeroTicket.toLowerCase().includes(term) ||
+            t.usuarioNombre.toLowerCase().includes(term) ||
+            t.usuarioUsername.toLowerCase().includes(term) ||
+            (t.colegiadoNombre || '').toLowerCase().includes(term) ||
+            (t.colegiadoCip || '').toLowerCase().includes(term) ||
+            (t.colegiadoDni || '').toLowerCase().includes(term) ||
+            (t.entregaCodigo || '').toLowerCase().includes(term),
+        );
+    return { items };
+  }
+
+  async exportarTicketsAdminCsv(
+    usuarioId?: number,
+    estado?: 'TODOS' | 'DISPONIBLE' | 'BLOQUEADO' | 'USADO',
+    q?: string,
+  ): Promise<Buffer> {
+    const { items } = await this.obtenerTicketsFiltradosParaReporte(usuarioId, estado, q);
+    const headers = [
+      'N° Ticket',
+      'Usuario que Registra',
+      'Username',
+      'Estado',
+      'Colegiado',
+      'CIP',
+      'DNI',
+      'Codigo Entrega',
+      'Fecha de Uso',
+    ];
+    const lines: string[] = [headers.map(escapeCsvCell).join(';')];
+    for (const t of items) {
+      const estadoTxt =
+        t.estado === 'USADO' ? 'EN USO (USADO)' : t.estado === 'BLOQUEADO' ? 'BLOQUEADO' : 'DISPONIBLE';
+      lines.push(
+        [
+          t.numeroTicket,
+          t.usuarioNombre,
+          t.usuarioUsername,
+          estadoTxt,
+          t.colegiadoNombre || '',
+          t.colegiadoCip || '',
+          t.colegiadoDni || '',
+          t.entregaCodigo || '',
+          t.usadoAt ? new Date(t.usadoAt).toLocaleString('es-PE') : '',
+        ]
+          .map(escapeCsvCell)
+          .join(';'),
+      );
+    }
+    return Buffer.from('\uFEFF' + lines.join('\r\n'), 'utf-8');
+  }
+
+  async exportarTicketsAdminExcel(
+    usuarioId?: number,
+    estado?: 'TODOS' | 'DISPONIBLE' | 'BLOQUEADO' | 'USADO',
+    q?: string,
+  ): Promise<Buffer> {
+    const { items } = await this.obtenerTicketsFiltradosParaReporte(usuarioId, estado, q);
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'Sistema CIP Cusco';
+    workbook.created = new Date();
+
+    const ws = workbook.addWorksheet('Detalle de Tickets');
+    ws.views = [{ state: 'frozen', ySplit: 4 }];
+
+    ws.mergeCells('A1:H1');
+    const titleCell = ws.getCell('A1');
+    titleCell.value = 'COLEGIO DE INGENIEROS DEL PERU - CONSEJO DEPARTAMENTAL CUSCO';
+    titleCell.font = { bold: true, size: 13, color: { argb: 'FF8F0404' } };
+    titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getRow(1).height = 24;
+
+    ws.mergeCells('A2:H2');
+    const subCell = ws.getCell('A2');
+    subCell.value = `REPORTE DETALLADO DE TICKETS POR USUARIO • Generado: ${new Date().toLocaleString('es-PE')} • Registros: ${items.length}`;
+    subCell.font = { size: 10, color: { argb: 'FF64748B' } };
+    subCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.getRow(2).height = 18;
+
+    ws.columns = [
+      { key: 'ticket', width: 16 },
+      { key: 'usuario', width: 28 },
+      { key: 'estado', width: 18 },
+      { key: 'colegiado', width: 34 },
+      { key: 'cip', width: 14 },
+      { key: 'dni', width: 14 },
+      { key: 'entrega', width: 18 },
+      { key: 'fechaUso', width: 22 },
+    ];
+
+    const headerRow = ws.getRow(4);
+    headerRow.values = [
+      'N° Ticket',
+      'Usuario que Registra',
+      'Estado',
+      'Colegiado',
+      'N° CIP',
+      'DNI',
+      'Entrega',
+      'Fecha de Uso',
+    ];
+    headerRow.height = 22;
+    headerRow.eachCell((cell) => {
+      cell.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF8F0404' } };
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+        right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      };
+    });
+
+    items.forEach((t) => {
+      const estadoTxt =
+        t.estado === 'USADO' ? 'EN USO (USADO)' : t.estado === 'BLOQUEADO' ? 'BLOQUEADO' : 'DISPONIBLE';
+      const row = ws.addRow({
+        ticket: t.numeroTicket,
+        usuario: `${t.usuarioNombre} (@${t.usuarioUsername})`,
+        estado: estadoTxt,
+        colegiado: t.colegiadoNombre || '—',
+        cip: t.colegiadoCip || '—',
+        dni: t.colegiadoDni || '—',
+        entrega: t.entregaCodigo || '—',
+        fechaUso: t.usadoAt ? new Date(t.usadoAt).toLocaleString('es-PE') : '—',
+      });
+      row.eachCell((cell) => {
+        cell.font = { size: 9.5, color: { argb: 'FF1E293B' } };
+        cell.alignment = { vertical: 'middle' };
+        cell.border = {
+          bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+          left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+          right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        };
+      });
+    });
+
+    const out = await workbook.xlsx.writeBuffer();
+    return Buffer.from(out);
+  }
+
+  async exportarTicketsAdminPdf(
+    usuarioId?: number,
+    estado?: 'TODOS' | 'DISPONIBLE' | 'BLOQUEADO' | 'USADO',
+    q?: string,
+  ): Promise<Buffer> {
+    const { items } = await this.obtenerTicketsFiltradosParaReporte(usuarioId, estado, q);
+    const pdfDoc = await PDFDocument.create();
+    const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+    const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+
+    const pageW = 841.89; // A4 horizontal
+    const pageH = 595.28;
+    const margin = 28;
+    const contentW = pageW - margin * 2;
+    const cRojo = rgb(143 / 255, 4 / 255, 4 / 255);
+    const cText = rgb(30 / 255, 41 / 255, 59 / 255);
+    const cTextSec = rgb(100 / 255, 116 / 255, 139 / 255);
+    const cBorder = rgb(226 / 255, 232 / 255, 240 / 255);
+    const cAlt = rgb(248 / 255, 250 / 255, 252 / 255);
+    const cWhite = rgb(1, 1, 1);
+
+    const cols = [
+      { label: 'N° Ticket', w: 72 },
+      { label: 'Usuario que Registra', w: 165 },
+      { label: 'Estado', w: 88 },
+      { label: 'Colegiado', w: 205 },
+      { label: 'CIP / DNI', w: 110 },
+      { label: 'Entrega / Fecha', w: contentW - (72 + 165 + 88 + 205 + 110) },
+    ];
+
+    let page = pdfDoc.addPage([pageW, pageH]);
+    let pageNum = 1;
+
+    const drawHeader = () => {
+      page.drawRectangle({ x: margin, y: pageH - margin - 42, width: contentW, height: 42, color: cRojo });
+      page.drawText('COLEGIO DE INGENIEROS DEL PERU - CD CUSCO', {
+        x: margin + 12,
+        y: pageH - margin - 17,
+        size: 11,
+        font: fontBold,
+        color: cWhite,
+      });
+      page.drawText(
+        `REPORTE DETALLADO DE TICKETS (COLEGIADO, N° TICKET Y USUARIO)  |  Total: ${items.length}  |  Pag. ${pageNum}`,
+        {
+          x: margin + 12,
+          y: pageH - margin - 32,
+          size: 8.5,
+          font: fontRegular,
+          color: cWhite,
+        },
+      );
+
+      let cx = margin;
+      const hy = pageH - margin - 64;
+      page.drawRectangle({ x: margin, y: hy, width: contentW, height: 18, color: cAlt, borderColor: cBorder, borderWidth: 0.6 });
+      for (const c of cols) {
+        page.drawText(c.label, { x: cx + 5, y: hy + 5, size: 7.5, font: fontBold, color: cText });
+        cx += c.w;
+      }
+      return hy - 18;
+    };
+
+    let y = drawHeader();
+    if (items.length === 0) {
+      page.drawText('No se encontraron tickets con los filtros seleccionados.', {
+        x: margin + 8,
+        y: y + 4,
+        size: 9,
+        font: fontRegular,
+        color: cTextSec,
+      });
+    } else {
+      items.forEach((t, idx) => {
+        if (y < margin + 22) {
+          page = pdfDoc.addPage([pageW, pageH]);
+          pageNum += 1;
+          y = drawHeader();
+        }
+        if (idx % 2 === 1) {
+          page.drawRectangle({ x: margin, y, width: contentW, height: 18, color: cAlt });
+        }
+        page.drawLine({
+          start: { x: margin, y },
+          end: { x: margin + contentW, y },
+          thickness: 0.4,
+          color: cBorder,
+        });
+
+        const estadoTxt =
+          t.estado === 'USADO' ? 'EN USO' : t.estado === 'BLOQUEADO' ? 'BLOQUEADO' : 'DISPONIBLE';
+        const cipDni =
+          t.colegiadoCip || t.colegiadoDni
+            ? `${t.colegiadoCip ? `CIP ${t.colegiadoCip}` : ''}${t.colegiadoCip && t.colegiadoDni ? ' / ' : ''}${t.colegiadoDni ? `DNI ${t.colegiadoDni}` : ''}`
+            : '—';
+        const entregaFecha =
+          t.estado === 'USADO'
+            ? `${t.entregaCodigo || 'Entregado'}${t.usadoAt ? ` • ${new Date(t.usadoAt).toLocaleDateString('es-PE')}` : ''}`
+            : t.estado === 'BLOQUEADO'
+              ? 'Bloqueado'
+              : 'Disponible';
+
+        const vals = [
+          truncatePdfText(`#${t.numeroTicket}`, 14),
+          truncatePdfText(`${t.usuarioNombre} (@${t.usuarioUsername})`, 32),
+          truncatePdfText(estadoTxt, 14),
+          truncatePdfText(t.colegiadoNombre || '—', 38),
+          truncatePdfText(cipDni, 22),
+          truncatePdfText(entregaFecha, 28),
+        ];
+
+        let cx = margin;
+        cols.forEach((c, ci) => {
+          page.drawText(vals[ci], {
+            x: cx + 5,
+            y: y + 5,
+            size: 7.4,
+            font: ci === 0 ? fontBold : fontRegular,
+            color: ci === 0 ? cRojo : cText,
+          });
+          cx += c.w;
+        });
+
+        y -= 18;
+      });
+    }
+
+    const bytes = await pdfDoc.save();
+    return Buffer.from(bytes);
+  }
 }

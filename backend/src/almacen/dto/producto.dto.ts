@@ -241,6 +241,13 @@ export class ListarProductosQueryDto {
   @Min(1)
   categoriaId?: number;
 
+  @ApiPropertyOptional({ example: 1, description: 'Filtrar productos asignados/con registro en un almacén específico' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  almacenId?: number;
+
   @ApiPropertyOptional({ enum: ['ACTIVO', 'INACTIVO', 'TODOS'], default: 'ACTIVO' })
   @IsOptional()
   @IsIn(['ACTIVO', 'INACTIVO', 'TODOS'])

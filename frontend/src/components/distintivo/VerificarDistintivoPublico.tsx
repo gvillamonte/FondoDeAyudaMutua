@@ -20,6 +20,7 @@ export function VerificarDistintivoPublico({ codigoInicial = '' }: VerificarDist
   const [dniTerceroFile, setDniTerceroFile] = useState<{ nombre: string; dataUri: string } | null>(null);
   const [subiendoDocs, setSubiendoDocs] = useState(false);
   const [exitoSubida, setExitoSubida] = useState<string | null>(null);
+  const [mostrarAvisoImpreso, setMostrarAvisoImpreso] = useState(false);
 
   const consultarCodigo = useCallback(async (cod: string) => {
     const clean = cod.trim().toUpperCase();
@@ -118,7 +119,8 @@ export function VerificarDistintivoPublico({ codigoInicial = '' }: VerificarDist
       setCartaPoderFile(null);
       setDniColegiadoFile(null);
       setDniTerceroFile(null);
-      setExitoSubida('Documentos guardados correctamente. Ya están disponibles para la entrega en ventanilla.');
+      setExitoSubida('Documentos guardados correctamente. Ya están disponibles para la entrega en ventanilla. Recuerde traer IMPRESA la Carta Poder, el DNI del colegiado y el DNI de la persona que recoge.');
+      setMostrarAvisoImpreso(true);
       await consultarCodigo(resultado.codigoVerificacion);
     } catch (err: any) {
       const msg = err.response?.data?.message;
@@ -479,6 +481,46 @@ export function VerificarDistintivoPublico({ codigoInicial = '' }: VerificarDist
           </section>
         )}
       </main>
+
+      {mostrarAvisoImpreso && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+        >
+          <div className="bg-white rounded-xl border-2 border-[#8f0404] max-w-lg w-full p-6 sm:p-8 shadow-2xl text-center space-y-5">
+            <div className="mx-auto w-16 h-16 rounded-full bg-amber-100 border-2 border-amber-400 text-amber-700 flex items-center justify-center text-3xl font-extrabold">
+              !
+            </div>
+            <div className="space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#8f0404]">
+                Aviso Obligatorio para Entrega a Tercero
+              </p>
+              <h2 className="text-xl sm:text-2xl font-extrabold text-[#1E293B] leading-tight">
+                DEBE TRAER IMPRESA LA CARTA PODER, EL DNI DEL COLEGIADO Y EL DNI DE QUIEN RECOGE
+              </h2>
+            </div>
+            <div className="p-4 rounded-lg bg-amber-50 border border-amber-300 text-sm sm:text-base text-[#1E293B] leading-relaxed font-medium text-left space-y-2">
+              <p>
+                Sus documentos fueron guardados en el sistema. Para poder entregar el distintivo en ventanilla, la persona que recoge{' '}
+                <strong className="text-[#8f0404]">debe presentar obligatoriamente en físico</strong>:
+              </p>
+              <ul className="list-disc pl-5 space-y-1 font-bold text-[#1E293B]">
+                <li>Carta Poder impresa</li>
+                <li>Copia / DNI del colegiado titular</li>
+                <li>DNI original de la persona que recoge</li>
+              </ul>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMostrarAvisoImpreso(false)}
+              className="w-full py-3 rounded-lg bg-[#8f0404] hover:bg-[#730303] text-white text-base font-bold"
+            >
+              Entendido
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

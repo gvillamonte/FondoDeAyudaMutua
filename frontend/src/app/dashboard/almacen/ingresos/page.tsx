@@ -23,6 +23,9 @@ export default function AlmacenIngresosPage() {
     usuarios: [],
   });
   const [productosActivos, setProductosActivos] = useState<ProductoListItem[]>([]);
+  const [localesActivos, setLocalesActivos] = useState<
+    Array<{ id: number; codigo: string; nombre: string; almacenId?: number | null; almacenNombre?: string | null }>
+  >([]);
 
   // Datos pestaña 1: Listado de ingresos
   const [items, setItems] = useState<IngresoListItem[]>([]);
@@ -40,6 +43,7 @@ export default function AlmacenIngresosPage() {
   // Filtros compartidos (aplican al listado y al reporte)
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
+  const [localId, setLocalId] = useState('');
   const [almacenId, setAlmacenId] = useState('');
   const [productoId, setProductoId] = useState('');
   const [tipoIngresoId, setTipoIngresoId] = useState('');
@@ -73,8 +77,9 @@ export default function AlmacenIngresosPage() {
     Promise.all([
       api.get('/almacen/ingresos/catalogos'),
       api.get('/almacen/productos', { params: { estado: 'ACTIVO', usaStock: 'SI', page: 1, limit: 100 } }),
+      api.get('/almacen/locales', { params: { activo: 'SI', page: 1, limit: 100 } }),
     ])
-      .then(([resCat, resProd]) => {
+      .then(([resCat, resProd, resLoc]) => {
         if (!mounted) return;
         setCatalogos(
           resCat.data?.data || {
@@ -85,6 +90,8 @@ export default function AlmacenIngresosPage() {
           },
         );
         setProductosActivos(resProd.data?.data?.items || []);
+        const locs = resLoc.data?.data?.items || resLoc.data?.data || [];
+        setLocalesActivos(Array.isArray(locs) ? locs : []);
       })
       .catch(() => {});
     return () => {
@@ -201,6 +208,7 @@ export default function AlmacenIngresosPage() {
   const limpiarFiltros = () => {
     setSearchInput('');
     setSearch('');
+    setLocalId('');
     setAlmacenId('');
     setProductoId('');
     setTipoIngresoId('');
@@ -489,6 +497,36 @@ export default function AlmacenIngresosPage() {
           </div>
 
           <div className="md:col-span-2">
+            <label htmlFor="flt-local" className="label-field text-xs">
+              Local / Sede
+            </label>
+            <select
+              id="flt-local"
+              value={localId}
+              onChange={(e) => {
+                const newLocId = e.target.value;
+                setLocalId(newLocId);
+                if (!newLocId) {
+                  setAlmacenId('');
+                } else {
+                  const locObj = localesActivos.find((l) => String(l.id) === newLocId);
+                  setAlmacenId(locObj?.almacenId ? String(locObj.almacenId) : '');
+                }
+                setPage(1);
+              }}
+              className="input-field bg-white text-sm"
+            >
+              <option value="">Todos los locales</option>
+              {localesActivos.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.nombre}
+                  {l.almacenNombre ? ` (${l.almacenNombre})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-2">
             <label htmlFor="flt-almacen" className="label-field text-xs">
               Almacén
             </label>
@@ -496,7 +534,12 @@ export default function AlmacenIngresosPage() {
               id="flt-almacen"
               value={almacenId}
               onChange={(e) => {
-                setAlmacenId(e.target.value);
+                const newAlmId = e.target.value;
+                setAlmacenId(newAlmId);
+                const locMatch = newAlmId
+                  ? localesActivos.find((l) => String(l.almacenId || '') === newAlmId)
+                  : undefined;
+                setLocalId(locMatch ? String(locMatch.id) : '');
                 setPage(1);
               }}
               className="input-field bg-white text-sm"

@@ -294,24 +294,41 @@ export class CombosService {
     const estado = query.estado || 'ACTIVO';
     const searchTrim = query.search?.trim() || '';
     const searchLike = searchTrim ? `%${searchTrim}%` : '';
+    const almacenId = query.almacenId ?? null;
 
     const rows = await this.prisma.$queryRaw<any[]>(
       Prisma.sql`SELECT c.*, cat.nombre AS categoria_nombre
         FROM dbo.almacen_combos c
         LEFT JOIN dbo.almacen_categorias cat ON cat.id = c.categoria_id
-        WHERE (${estado} = 'TODOS'
+        WHERE (
+            ${estado} = 'TODOS'
             OR (${estado} = 'ACTIVO' AND c.activo = 1)
-            OR (${estado} = 'INACTIVO' AND c.activo = 0))
-          AND (${searchLike} = N''
-            OR c.codigo LIKE ${searchLike}
-            OR c.nombre LIKE ${searchLike}
-            OR c.descripcion LIKE ${searchLike}
-            OR EXISTS (
-              SELECT 1 FROM dbo.almacen_combo_componentes cc
-              INNER JOIN dbo.almacen_productos p ON p.id = cc.producto_id
-              WHERE cc.combo_id = c.id
-                AND (p.nombre LIKE ${searchLike} OR p.codigo LIKE ${searchLike})
-            ))
+            OR (${estado} = 'INACTIVO' AND c.activo = 0)
+          )
+          ${
+            searchTrim
+              ? Prisma.sql`AND (
+                  c.codigo LIKE ${searchLike}
+                  OR c.nombre LIKE ${searchLike}
+                  OR c.descripcion LIKE ${searchLike}
+                  OR EXISTS (
+                    SELECT 1 FROM dbo.almacen_combo_componentes cc
+                    INNER JOIN dbo.almacen_productos p ON p.id = cc.producto_id
+                    WHERE cc.combo_id = c.id
+                      AND (p.nombre LIKE ${searchLike} OR p.codigo LIKE ${searchLike})
+                  )
+                )`
+              : Prisma.empty
+          }
+          ${
+            almacenId !== null
+              ? Prisma.sql`AND EXISTS (
+                  SELECT 1 FROM dbo.almacen_combo_componentes cc
+                  INNER JOIN dbo.almacen_stock s ON s.producto_id = cc.producto_id AND s.almacen_id = ${almacenId}
+                  WHERE cc.combo_id = c.id
+                )`
+              : Prisma.empty
+          }
         ORDER BY c.activo DESC, c.created_at DESC, c.id DESC`,
     );
 

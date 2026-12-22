@@ -1760,4 +1760,149 @@ describe('DistintivoService & DistintivoReporteService', () => {
       ),
     ).rejects.toThrow('El N° de Vale es obligatorio para registrar la entrega.');
   });
+
+  it('habilita y deshabilita regularizarTerceroActivo por sede en Configuraciones', async () => {
+    // 1. Habilitar
+    prismaMock.$queryRaw.mockResolvedValueOnce([
+      {
+        id: 1,
+        codigo: 'LOC-01',
+        nombre: 'Sede Central',
+        huelleroActivo: 1,
+        firmaActiva: 1,
+        padronActivo: 0,
+        ticketsAutoActivo: 0,
+        regularizarTerceroActivo: 0,
+      },
+    ]);
+    const hab = await service.actualizarConfiguracionSede(
+      1,
+      { regularizarTerceroActivo: true },
+      '1',
+    );
+    expect(hab.regularizarTerceroActivo).toBe(true);
+    expect(auditMock.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entity: 'local_config_huellero',
+        changes: expect.objectContaining({
+          anterior: expect.objectContaining({ regularizarTerceroActivo: false }),
+          nuevo: expect.objectContaining({ regularizarTerceroActivo: true }),
+        }),
+      }),
+    );
+
+    // 2. Deshabilitar
+    prismaMock.$queryRaw.mockResolvedValueOnce([
+      {
+        id: 1,
+        codigo: 'LOC-01',
+        nombre: 'Sede Central',
+        huelleroActivo: 1,
+        firmaActiva: 1,
+        padronActivo: 0,
+        ticketsAutoActivo: 0,
+        regularizarTerceroActivo: 1,
+      },
+    ]);
+    const des = await service.actualizarConfiguracionSede(
+      1,
+      { regularizarTerceroActivo: false },
+      '1',
+    );
+    expect(des.regularizarTerceroActivo).toBe(false);
+    expect(auditMock.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        changes: expect.objectContaining({
+          anterior: expect.objectContaining({ regularizarTerceroActivo: true }),
+          nuevo: expect.objectContaining({ regularizarTerceroActivo: false }),
+        }),
+      }),
+    );
+  });
+
+  it('permite al operador cambiar TITULAR <-> TERCERO solo cuando regularizar_tercero_activo está habilitado y lo bloquea al deshabilitar', async () => {
+    const entregaTitularRow = {
+      id: 90,
+      codigo: 'DST-000090',
+      numero_vale: '000090',
+      numero_padron: null,
+      campana_id: 1,
+      validacion_id: 10,
+      firma_remota_id: null,
+      colegiado_id: '1234',
+      dni: '45123456',
+      cip: '412452',
+      nombre_completo: 'JUAN CARLOS QUISPE MAMANI',
+      capitulo: 'INGENIERIA CIVIL',
+      email_colegiado: 'jquispe@cipcusco.org.pe',
+      celular_colegiado: '984123456',
+      condicion_colegiado: 'ORDINARIO',
+      estado_validacion: 'ELEGIBLE',
+      fecha_entrega: new Date(),
+      estado: 'ENTREGADO',
+      observaciones: '',
+      tipo_entrega: 'TITULAR',
+      regularizacion_tercero_habilitada: 0,
+      entregado_por: '15',
+      entregado_por_nombre: 'Operador 1',
+      local_nombre: 'Sede Central',
+      almacen_nombre: 'Almacén Central',
+      desconto_stock: false,
+      combo_id: null,
+      combo_cantidad: null,
+      huella_png_base64: TINY_PNG_BASE64,
+      huella_calidad: 80,
+      huella_dispositivo: 'SecuGen',
+    };
+
+    const docBase64 = `data:image/png;base64,${TINY_PNG_BASE64}`;
+    const dtoReg = {
+      terceroDni: '70001122',
+      terceroNombreCompleto: 'MARIA LOPEZ',
+      terceroParentesco: 'Cónyuge',
+      cartaPoderBase64: docBase64,
+      dniColegiadoBase64: docBase64,
+      dniTerceroBase64: docBase64,
+    };
+
+    // A. Sede deshabilitada (0) -> Operador bloqueado al intentar TITULAR -> TERCERO
+    prismaMock.$queryRaw
+      .mockResolvedValueOnce([entregaTitularRow]) // obtenerEntregaDetalle
+      .mockResolvedValueOnce([{ id: 15, rol: 'OPERADOR_1' }]) // rol operador
+      .mockResolvedValueOnce([{ regularizarTerceroActivo: 0 }]); // sede deshabilitada
+
+    await expect(service.regularizarEntregaTercero(90, dtoReg, '15')).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+
+    // B. Sede habilitada (1) -> Operador puede regularizar TITULAR -> TERCERO
+    prismaMock.$queryRaw
+      .mockResolvedValueOnce([entregaTitularRow])
+      .mockResolvedValueOnce([{ id: 15, rol: 'OPERADOR_1' }])
+      .mockResolvedValueOnce([{ regularizarTerceroActivo: 1 }])
+      .mockResolvedValueOnce([{ ...entregaTitularRow, tipo_entrega: 'TERCERO' }]);
+
+    const regOk = await service.regularizarEntregaTercero(90, dtoReg, '15');
+    expect(regOk.tipoEntrega).toBe('TERCERO');
+
+    // C. Sede habilitada (1) -> Operador puede cambiar TERCERO -> TITULAR
+    prismaMock.$queryRaw
+      .mockResolvedValueOnce([{ ...entregaTitularRow, tipo_entrega: 'TERCERO' }])
+      .mockResolvedValueOnce([{ id: 15, rol: 'OPERADOR_1' }])
+      .mockResolvedValueOnce([{ regularizarTerceroActivo: 1 }])
+      .mockResolvedValueOnce([entregaTitularRow]);
+
+    const titOk = await service.cambiarEntregaATitular(90, '15');
+    expect(titOk.tipoEntrega).toBe('TITULAR');
+
+    // D. Sede deshabilitada nuevamente (0) -> Operador vuelve a estar bloqueado
+    prismaMock.$queryRaw
+      .mockResolvedValueOnce([{ ...entregaTitularRow, tipo_entrega: 'TERCERO' }])
+      .mockResolvedValueOnce([{ id: 15, rol: 'OPERADOR_1' }])
+      .mockResolvedValueOnce([{ regularizarTerceroActivo: 0 }]);
+
+    await expect(service.cambiarEntregaATitular(90, '15')).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
 });

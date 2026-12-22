@@ -12,6 +12,9 @@ interface SedeHuelleroConfig {
   responsable: string | null;
   huelleroActivo: boolean;
   firmaActiva: boolean;
+  padronActivo: boolean;
+  ticketsAutoActivo: boolean;
+  regularizarTerceroActivo: boolean;
 }
 
 export default function ConfiguracionHuelleroSedesPage() {
@@ -44,7 +47,12 @@ export default function ConfiguracionHuelleroSedesPage() {
 
   const handleToggle = async (
     sede: SedeHuelleroConfig,
-    campo: 'huelleroActivo' | 'firmaActiva',
+    campo:
+      | 'huelleroActivo'
+      | 'firmaActiva'
+      | 'padronActivo'
+      | 'ticketsAutoActivo'
+      | 'regularizarTerceroActivo',
   ) => {
     setSavingId(sede.id);
     setError(null);
@@ -72,11 +80,38 @@ export default function ConfiguracionHuelleroSedesPage() {
                     : campo === 'firmaActiva'
                       ? nuevoValor
                       : item.firmaActiva,
+                padronActivo:
+                  updated?.padronActivo !== undefined
+                    ? Boolean(updated.padronActivo)
+                    : campo === 'padronActivo'
+                      ? nuevoValor
+                      : item.padronActivo,
+                ticketsAutoActivo:
+                  updated?.ticketsAutoActivo !== undefined
+                    ? Boolean(updated.ticketsAutoActivo)
+                    : campo === 'ticketsAutoActivo'
+                      ? nuevoValor
+                      : item.ticketsAutoActivo,
+                regularizarTerceroActivo:
+                  updated?.regularizarTerceroActivo !== undefined
+                    ? Boolean(updated.regularizarTerceroActivo)
+                    : campo === 'regularizarTerceroActivo'
+                      ? nuevoValor
+                      : item.regularizarTerceroActivo,
               }
             : item,
         ),
       );
-      const etiqueta = campo === 'huelleroActivo' ? 'Huellero SecuGen' : 'Firma Digital';
+      const etiqueta =
+        campo === 'huelleroActivo'
+          ? 'Huellero SecuGen'
+          : campo === 'firmaActiva'
+            ? 'Firma Digital'
+            : campo === 'padronActivo'
+              ? 'N° de Padrón (Todos)'
+              : campo === 'ticketsAutoActivo'
+                ? 'Ticket Automático por Usuario'
+                : 'Modificar Titular / Tercero (Operador)';
       setToast(
         `${etiqueta} ${nuevoValor ? 'activado' : 'desactivado'} para la sede "${sede.nombre}".`,
       );
@@ -141,18 +176,21 @@ export default function ConfiguracionHuelleroSedesPage() {
                 <th className="px-4 py-3 font-semibold">Dirección / Responsable</th>
                 <th className="px-4 py-3 font-semibold text-center">Huellero SecuGen</th>
                 <th className="px-4 py-3 font-semibold text-center">Firma Digital</th>
+                <th className="px-4 py-3 font-semibold text-center">N° de Padrón (Todos)</th>
+                <th className="px-4 py-3 font-semibold text-center">Ticket Automático</th>
+                <th className="px-4 py-3 font-semibold text-center">Modificar Titular / Tercero</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-main">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-text-sec">
+                  <td colSpan={8} className="px-4 py-8 text-center text-text-sec">
                     Cargando sedes configuradas...
                   </td>
                 </tr>
               ) : sedes.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-text-sec">
+                  <td colSpan={8} className="px-4 py-8 text-center text-text-sec">
                     No se encontraron sedes activas.
                   </td>
                 </tr>
@@ -207,6 +245,63 @@ export default function ConfiguracionHuelleroSedesPage() {
                             }`}
                           />
                           {sede.firmaActiva ? 'ACTIVA' : 'DESACTIVADA'}
+                        </button>
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleToggle(sede, 'padronActivo')}
+                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                            sede.padronActivo
+                              ? 'bg-green-50 border-green-300 text-green-800 hover:bg-green-100'
+                              : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
+                          } ${busy ? 'opacity-60 cursor-not-allowed' : ''}`}
+                        >
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              sede.padronActivo ? 'bg-green-600' : 'bg-slate-500'
+                            }`}
+                          />
+                          {sede.padronActivo ? 'HABILITADO (Todos)' : 'SOLO VITALICIOS'}
+                        </button>
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleToggle(sede, 'ticketsAutoActivo')}
+                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                            sede.ticketsAutoActivo
+                              ? 'bg-green-50 border-green-300 text-green-800 hover:bg-green-100'
+                              : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
+                          } ${busy ? 'opacity-60 cursor-not-allowed' : ''}`}
+                        >
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              sede.ticketsAutoActivo ? 'bg-green-600' : 'bg-slate-500'
+                            }`}
+                          />
+                          {sede.ticketsAutoActivo ? 'ACTIVO (Automático)' : 'INACTIVO (Manual)'}
+                        </button>
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleToggle(sede, 'regularizarTerceroActivo')}
+                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                            sede.regularizarTerceroActivo
+                              ? 'bg-green-50 border-green-300 text-green-800 hover:bg-green-100'
+                              : 'bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200'
+                          } ${busy ? 'opacity-60 cursor-not-allowed' : ''}`}
+                        >
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              sede.regularizarTerceroActivo ? 'bg-green-600' : 'bg-slate-500'
+                            }`}
+                          />
+                          {sede.regularizarTerceroActivo ? 'HABILITADO (Operador)' : 'DESHABILITADO'}
                         </button>
                       </td>
                     </tr>

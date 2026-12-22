@@ -1454,7 +1454,7 @@ export default function DistintivoWorkspace({
       });
     }
     try {
-      // 1. Validar internamente stock en vivo del almacén/sede antes de validar al colegiado
+      // 1. Validar internamente si la sede usa tickets automáticos y si el usuario tiene tickets disponibles
       const catRes = await api.get('/distintivo/catalogos');
       const freshCat: DistintivoCatalogos | null = catRes.data?.data || null;
       if (freshCat) {
@@ -1462,6 +1462,24 @@ export default function DistintivoWorkspace({
       }
       const locEfectivoId = localId || usuarioLocalId || 0;
       const locInfo = freshCat?.locales?.find((l) => l.id === locEfectivoId) || null;
+      const ticketsAutoActivoEf = locInfo
+        ? Boolean(locInfo.ticketsAutoActivo)
+        : Boolean(freshCat?.locales?.some((l) => l.ticketsAutoActivo));
+      if (ticketsAutoActivoEf) {
+        const tktRes = await api.get('/distintivo/mis-tickets');
+        const tktData = tktRes.data?.data || null;
+        if (tktData) setMisTickets(tktData);
+        if (!tktData?.siguienteTicket || (tktData?.disponiblesCount ?? 0) <= 0) {
+          Swal.close();
+          setModalMisTicketsOpen(true);
+          setErrorFlujo(
+            'No tiene tickets disponibles asignados a su usuario. Debe registrar nuevos tickets antes de validar o entregar.',
+          );
+          return;
+        }
+      }
+
+      // 2. Validar internamente stock en vivo del almacén/sede antes de validar al colegiado
       const almacenEf = almacenId || locInfo?.almacenId || 0;
       if (almacenEf > 0 && freshCat) {
         const comboCheck =

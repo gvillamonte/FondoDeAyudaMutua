@@ -925,9 +925,20 @@ export default function DistintivoWorkspace({
       return;
     }
 
+    const tDni = regTerDni.replace(/\D+/g, '').trim();
+    const tNom = regTerNombre.trim();
+    const tPar = regTerParentesco.trim();
+    const tCel = regTerCelular.replace(/\D+/g, '').trim();
+    const tObs = regTerObs.trim();
+
     setGuardandoRegTercero(true);
     try {
       await api.patch(`/distintivo/entregas/${detalleEntregaModal.id}/regularizar-tercero`, {
+        ...(tDni ? { terceroDni: tDni } : {}),
+        ...(tNom ? { terceroNombreCompleto: tNom } : {}),
+        ...(tPar ? { terceroParentesco: tPar } : {}),
+        ...(tCel ? { terceroCelular: tCel } : {}),
+        ...(tObs ? { observaciones: tObs } : {}),
         cartaPoderBase64: regTerCartaDoc.dataUri,
         cartaPoderNombre: regTerCartaDoc.nombre,
         dniColegiadoBase64: regTerDniColDoc.dataUri,
@@ -942,6 +953,10 @@ export default function DistintivoWorkspace({
               ...prev,
               tipoEntrega: 'TERCERO',
               regularizacionTerceroHabilitada: false,
+              ...(tDni ? { terceroDni: tDni } : {}),
+              ...(tNom ? { terceroNombreCompleto: tNom } : {}),
+              ...(tPar ? { terceroParentesco: tPar } : {}),
+              ...(tCel ? { terceroCelular: tCel } : {}),
               tieneCartaPoder: true,
               cartaPoderNombre: regTerCartaDoc.nombre,
               tieneDniColegiado: true,
@@ -6936,7 +6951,82 @@ export default function DistintivoWorkspace({
                       {errorRegTercero}
                     </div>
                   )}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="label-field text-xs">DNI del Tercero</label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={regTerDni}
+                          maxLength={8}
+                          onChange={(e) => {
+                            const v = e.target.value.replace(/\D+/g, '').slice(0, 8);
+                            setRegTerDni(v);
+                            if (v.length === 8) void handleBuscarDniRegTercero(v);
+                          }}
+                          placeholder="8 dígitos"
+                          className="input-field text-xs font-mono bg-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={buscandoRegTerDni || regTerDni.length !== 8}
+                          onClick={() => void handleBuscarDniRegTercero(regTerDni)}
+                          className="btn-secondary text-xs px-2.5 whitespace-nowrap disabled:opacity-50"
+                        >
+                          {buscandoRegTerDni ? '...' : 'Buscar'}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="label-field text-xs">Nombre completo del Tercero</label>
+                      <input
+                        type="text"
+                        value={regTerNombre}
+                        onChange={(e) => setRegTerNombre(e.target.value)}
+                        placeholder="Nombres y apellidos"
+                        className="input-field text-xs bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="label-field text-xs">Parentesco / Vínculo</label>
+                      <select
+                        value={regTerParentesco}
+                        onChange={(e) => setRegTerParentesco(e.target.value)}
+                        className="input-field text-xs bg-white"
+                      >
+                        <option value="">Seleccione parentesco...</option>
+                        {PARENTESCOS_TERCERO.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                        <option value="Representante / Apoderado">Representante / Apoderado</option>
+                        <option value="Otro">Otro</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="label-field text-xs">Celular del Tercero</label>
+                      <input
+                        type="text"
+                        value={regTerCelular}
+                        maxLength={15}
+                        onChange={(e) => setRegTerCelular(e.target.value.replace(/\D+/g, ''))}
+                        placeholder="9 dígitos"
+                        className="input-field text-xs font-mono bg-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="label-field text-xs">Observaciones (opcional)</label>
+                      <input
+                        type="text"
+                        value={regTerObs}
+                        onChange={(e) => setRegTerObs(e.target.value)}
+                        placeholder="Motivo de regularización o notas adicionales..."
+                        className="input-field text-xs bg-white"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
                     <div>
                       <label className="label-field text-xs">Carta Poder (PDF/Img) *</label>
                       <input

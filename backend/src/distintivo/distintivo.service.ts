@@ -3760,6 +3760,119 @@ export class DistintivoService {
     return this.obtenerEntregaDetalle(entregaId);
   }
 
+  async actualizarDatosTerceroEntrega(
+    entregaId: number,
+    dto: {
+      terceroDni?: string;
+      terceroNombreCompleto?: string;
+      terceroParentesco?: string;
+      terceroCelular?: string;
+      observaciones?: string;
+    },
+    userId: string,
+    ipAddress?: string,
+    userAgent?: string,
+  ) {
+    const entrega = await this.obtenerEntregaDetalle(entregaId);
+    if (entrega.estado === 'ANULADO') {
+      throw new ConflictException('No se puede modificar una entrega anulada.');
+    }
+
+    const userRows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 u.id, UPPER(ISNULL(r.codigo, '')) AS rol
+        FROM dbo.usuarios u
+        LEFT JOIN dbo.roles r ON r.id = u.rol_id
+        WHERE u.id = TRY_CONVERT(INT, ${userId || null})`,
+    );
+    const rol = String(userRows?.[0]?.rol || '');
+    const esAdmin = rol === 'ADMINISTRADOR' || rol === 'SUPER_ADMINISTRADOR';
+    let sedeRegularizarActivo = false;
+    if (!esAdmin) {
+      const locRows = await this.prisma.$queryRaw<any[]>(
+        Prisma.sql`SELECT TOP 1 ISNULL(l.regularizar_tercero_activo, 0) AS regularizarTerceroActivo
+          FROM dbo.distintivo_entregas e
+          INNER JOIN dbo.locales l ON l.id = e.local_id
+          WHERE e.id = ${entregaId}`,
+      );
+      sedeRegularizarActivo = this.toBool(locRows?.[0]?.regularizarTerceroActivo);
+    }
+    const esMismoOperador = String(entrega.entregadoPor || '') === String(userId || '');
+    const esMismoOperadorHabilitado =
+      esMismoOperador &&
+      (Boolean(entrega.regularizacionTerceroHabilitada) || sedeRegularizarActivo);
+
+    if (!esAdmin && !esMismoOperadorHabilitado) {
+      throw new ForbiddenException(
+        'Solo un Administrador o un operador habilitado en Configuración puede editar los datos del tercero.',
+      );
+    }
+
+    const tDniClean = dto.terceroDni !== undefined ? dto.terceroDni.trim() || null : entrega.terceroDni || null;
+    const tNomClean =
+      dto.terceroNombreCompleto !== undefined
+        ? dto.terceroNombreCompleto.trim() || null
+        : entrega.terceroNombreCompleto || null;
+    const tParClean =
+      dto.terceroParentesco !== undefined
+        ? dto.terceroParentesco.trim() || null
+        : entrega.terceroParentesco || null;
+    const tCelClean =
+      dto.terceroCelular !== undefined
+        ? dto.terceroCelular.trim() || null
+        : entrega.terceroCelular || null;
+    const obsClean =
+      dto.observaciones !== undefined
+        ? dto.observaciones.trim() || null
+        : entrega.observaciones || null;
+
+    if (tDniClean || tNomClean) {
+      this.validarTerceroDistintoAlColegiado(
+        tDniClean,
+        tNomClean,
+        entrega.dni,
+        entrega.nombreCompleto,
+      );
+    }
+
+    await this.prisma.$executeRaw(
+      Prisma.sql`UPDATE dbo.distintivo_entregas
+        SET tercero_dni = ${tDniClean},
+            tercero_nombre_completo = ${tNomClean},
+            tercero_parentesco = ${tParClean},
+            tercero_celular = ${tCelClean},
+            observaciones = ${obsClean},
+            updated_at = GETDATE()
+        WHERE id = ${entregaId}`,
+    );
+
+    await this.auditService.log({
+      userId,
+      action: 'UPDATE',
+      entity: 'distintivo_entrega',
+      entityId: String(entregaId),
+      changes: {
+        subAction: 'ACTUALIZAR_DATOS_TERCERO',
+        codigo: entrega.codigo,
+        anterior: {
+          terceroDni: entrega.terceroDni || null,
+          terceroNombreCompleto: entrega.terceroNombreCompleto || null,
+          terceroParentesco: entrega.terceroParentesco || null,
+          terceroCelular: entrega.terceroCelular || null,
+        },
+        nuevo: {
+          terceroDni: tDniClean,
+          terceroNombreCompleto: tNomClean,
+          terceroParentesco: tParClean,
+          terceroCelular: tCelClean,
+        },
+      },
+      ipAddress,
+      userAgent,
+    });
+
+    return this.obtenerEntregaDetalle(entregaId);
+  }
+
   async habilitarRegularizacionTercero(
     entregaId: number,
     habilitado: boolean,

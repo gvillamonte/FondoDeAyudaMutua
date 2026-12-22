@@ -261,6 +261,8 @@ export default function DistintivoWorkspace({
   const [guardandoRegTercero, setGuardandoRegTercero] = useState(false);
   const [habilitandoRegTercero, setHabilitandoRegTercero] = useState(false);
   const [cambiandoATitular, setCambiandoATitular] = useState(false);
+  const [editarDatosTerceroOpen, setEditarDatosTerceroOpen] = useState(false);
+  const [guardandoDatosTercero, setGuardandoDatosTercero] = useState(false);
   const [errorRegTercero, setErrorRegTercero] = useState<string | null>(null);
   const [usuarioActualId, setUsuarioActualId] = useState<string | null>(null);
 
@@ -980,6 +982,7 @@ export default function DistintivoWorkspace({
 
   useEffect(() => {
     setRegularizarTerceroOpen(false);
+    setEditarDatosTerceroOpen(false);
     setErrorRegTercero(null);
     setEditandoValeModal(false);
     setNuevoValeModal(detalleEntregaModal?.numeroVale || '');
@@ -1047,6 +1050,52 @@ export default function DistintivoWorkspace({
       setErrorPadronModal(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo actualizar el número de padrón.');
     } finally {
       setGuardandoPadronModal(false);
+    }
+  };
+
+  const handleGuardarDatosTercero = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detalleEntregaModal) return;
+    setErrorRegTercero(null);
+    const tDni = regTerDni.replace(/\D+/g, '').trim();
+    const tNom = regTerNombre.trim();
+    const tPar = regTerParentesco.trim();
+    const tCel = regTerCelular.replace(/\D+/g, '').trim();
+    const tObs = regTerObs.trim();
+    if (!tDni && !tNom) {
+      setErrorRegTercero('Ingrese al menos el DNI o el nombre completo de la tercera persona.');
+      return;
+    }
+
+    setGuardandoDatosTercero(true);
+    try {
+      await api.patch(`/distintivo/entregas/${detalleEntregaModal.id}/datos-tercero`, {
+        terceroDni: tDni,
+        terceroNombreCompleto: tNom,
+        terceroParentesco: tPar,
+        terceroCelular: tCel,
+        ...(tObs ? { observaciones: tObs } : {}),
+      });
+      setEditarDatosTerceroOpen(false);
+      setDetalleEntregaModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              terceroDni: tDni || null,
+              terceroNombreCompleto: tNom || null,
+              terceroParentesco: tPar || null,
+              terceroCelular: tCel || null,
+              ...(tObs ? { observaciones: tObs } : {}),
+            }
+          : null,
+      );
+      setExitoFlujo(`✓ Datos del tercero actualizados en la entrega ${detalleEntregaModal.codigo}.`);
+      void cargarReporte();
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || err?.response?.data?.message;
+      setErrorRegTercero(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudieron actualizar los datos del tercero.');
+    } finally {
+      setGuardandoDatosTercero(false);
     }
   };
 
@@ -7069,6 +7118,115 @@ export default function DistintivoWorkspace({
                   </div>
                 </form>
               )}
+
+              {editarDatosTerceroOpen && detalleEntregaModal.estado === 'ENTREGADO' && (
+                <form
+                  onSubmit={handleGuardarDatosTercero}
+                  className="p-4 rounded-lg border border-border-main bg-slate-50 space-y-3 text-xs"
+                >
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-bold text-text-main text-sm">
+                      Ingresar / Editar Datos de la Tercera Persona
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={() => setEditarDatosTerceroOpen(false)}
+                      className="text-text-sec hover:text-text-main font-semibold"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                  {errorRegTercero && (
+                    <div className="p-2.5 rounded border border-error bg-red-50 text-error font-medium">
+                      {errorRegTercero}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="label-field text-xs">DNI del Tercero</label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={regTerDni}
+                          maxLength={8}
+                          onChange={(e) => {
+                            const v = e.target.value.replace(/\D+/g, '').slice(0, 8);
+                            setRegTerDni(v);
+                            if (v.length === 8) void handleBuscarDniRegTercero(v);
+                          }}
+                          placeholder="8 dígitos"
+                          className="input-field text-xs font-mono bg-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={buscandoRegTerDni || regTerDni.length !== 8}
+                          onClick={() => void handleBuscarDniRegTercero(regTerDni)}
+                          className="btn-secondary text-xs px-2.5 whitespace-nowrap disabled:opacity-50"
+                        >
+                          {buscandoRegTerDni ? '...' : 'Buscar'}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="label-field text-xs">Nombre completo del Tercero</label>
+                      <input
+                        type="text"
+                        value={regTerNombre}
+                        onChange={(e) => setRegTerNombre(e.target.value)}
+                        placeholder="Nombres y apellidos"
+                        className="input-field text-xs bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="label-field text-xs">Parentesco / Vínculo</label>
+                      <select
+                        value={regTerParentesco}
+                        onChange={(e) => setRegTerParentesco(e.target.value)}
+                        className="input-field text-xs bg-white"
+                      >
+                        <option value="">Seleccione parentesco...</option>
+                        {PARENTESCOS_TERCERO.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                        <option value="Representante / Apoderado">Representante / Apoderado</option>
+                        <option value="Otro">Otro</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="label-field text-xs">Celular del Tercero</label>
+                      <input
+                        type="text"
+                        value={regTerCelular}
+                        maxLength={15}
+                        onChange={(e) => setRegTerCelular(e.target.value.replace(/\D+/g, ''))}
+                        placeholder="9 dígitos"
+                        className="input-field text-xs font-mono bg-white"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="label-field text-xs">Observaciones (opcional)</label>
+                      <input
+                        type="text"
+                        value={regTerObs}
+                        onChange={(e) => setRegTerObs(e.target.value)}
+                        placeholder="Notas adicionales..."
+                        className="input-field text-xs bg-white"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={guardandoDatosTercero}
+                      className="btn-primary text-xs px-4 py-1.5 disabled:opacity-50"
+                    >
+                      {guardandoDatosTercero ? 'Guardando...' : 'Guardar Datos del Tercero'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
 
             <div className="px-6 py-3 bg-slate-50 border-t border-border-main flex flex-wrap items-center justify-between gap-2">
@@ -7160,6 +7318,34 @@ export default function DistintivoWorkspace({
                       className="btn-primary text-xs"
                     >
                       Regularizar como Tercero (Carta Poder)
+                    </button>
+                  )}
+                {detalleEntregaModal.estado === 'ENTREGADO' &&
+                  detalleEntregaModal.tipoEntrega === 'TERCERO' &&
+                  !regularizarTerceroOpen &&
+                  !editarDatosTerceroOpen &&
+                  (esAdminMultiSede ||
+                    ((Boolean(detalleEntregaModal.regularizacionTerceroHabilitada) ||
+                      Boolean(
+                        catalogos?.locales?.find((l) => l.id === detalleEntregaModal.localId)
+                          ?.regularizarTerceroActivo,
+                      )) &&
+                      String(detalleEntregaModal.entregadoPor || '') ===
+                        String(usuarioActualId || ''))) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegTerDni(detalleEntregaModal.terceroDni || '');
+                        setRegTerNombre(detalleEntregaModal.terceroNombreCompleto || '');
+                        setRegTerParentesco(detalleEntregaModal.terceroParentesco || '');
+                        setRegTerCelular(detalleEntregaModal.terceroCelular || '');
+                        setRegTerObs(detalleEntregaModal.observaciones || '');
+                        setErrorRegTercero(null);
+                        setEditarDatosTerceroOpen(true);
+                      }}
+                      className="btn-primary text-xs"
+                    >
+                      Editar Datos del Tercero
                     </button>
                   )}
                 {detalleEntregaModal.estado === 'ENTREGADO' &&

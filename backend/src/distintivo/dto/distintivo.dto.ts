@@ -806,3 +806,39 @@ export class ActualizarNumeroPadronEntregaDto {
   @MaxLength(50)
   numeroPadron: string;
 }
+
+export class ActualizarDatosTerceroEntregaDto {
+  @ApiPropertyOptional({ example: '41234567' })
+  @IsOptional()
+  @Transform(({ value }) => String(value ?? '').replace(/\D+/g, '').trim())
+  @IsString()
+  @MaxLength(15)
+  terceroDni?: string;
+
+  @ApiPropertyOptional({ example: 'MARIA LOPEZ QUISPE' })
+  @IsOptional()
+  @Transform(({ value }) => String(value ?? '').trim())
+  @IsString()
+  @MaxLength(200)
+  terceroNombreCompleto?: string;
+
+  @ApiPropertyOptional({ example: 'Cónyuge' })
+  @IsOptional()
+  @Transform(({ value }) => String(value ?? '').trim())
+  @IsString()
+  @MaxLength(100)
+  terceroParentesco?: string;
+
+  @ApiPropertyOptional({ example: '984123456' })
+  @IsOptional()
+  @Transform(({ value }) => String(value ?? '').trim())
+  @IsString()
+  @MaxLength(30)
+  terceroCelular?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  observaciones?: string;
+}

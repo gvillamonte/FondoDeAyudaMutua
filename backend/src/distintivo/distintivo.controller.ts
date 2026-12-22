@@ -27,6 +27,7 @@ import { DistintivoReporteService } from './distintivo-reporte.service';
 import {
   ActualizarBiometriaEntregaDto,
   ActualizarConfigSedeDto,
+  ActualizarDatosTerceroEntregaDto,
   ActualizarNumeroPadronEntregaDto,
   ActualizarNumeroValeEntregaDto,
   ActualizarTicketUsuarioDto,
@@ -993,6 +994,26 @@ export class DistintivoController {
   ) {
     const data = await this.distintivoService.cambiarEntregaATitular(
       id,
+      req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
+    return this.ok(data);
+  }
+
+  @Patch('entregas/:id/datos-tercero')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...ROLES_DISTINTIVO)
+  @ApiOperation({ summary: 'Ingresar o editar datos de la tercera persona en una entrega TERCERO' })
+  async actualizarDatosTerceroEntrega(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarDatosTerceroEntregaDto,
+    @Req() req: any,
+  ) {
+    const data = await this.distintivoService.actualizarDatosTerceroEntrega(
+      id,
+      dto,
       req.user?.sub,
       extractClientIp(req),
       req.headers?.['user-agent'],

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Download, Eye } from 'lucide-react';
 import QRCode from 'qrcode';
 import api from '@/lib/api';
+import { swalAdvertencia, swalError, swalExito } from '@/lib/swal';
 import {
   capturarHuellaSecuGen,
   SECUGEN_DEFAULT_URL,
@@ -1207,6 +1208,36 @@ export default function DistintivoWorkspace({
     };
   }, []);
 
+  // Mostrar mensajes de error, éxito y advertencia centrados en pantalla con SweetAlert2
+  useEffect(() => {
+    if (errorFlujo) swalError(errorFlujo, 'Atención');
+  }, [errorFlujo]);
+
+  useEffect(() => {
+    if (exitoFlujo) swalExito(exitoFlujo, 'Operación Exitosa');
+  }, [exitoFlujo]);
+
+  useEffect(() => {
+    if (errorReporte) swalError(errorReporte, 'Error en Reporte');
+  }, [errorReporte]);
+
+  useEffect(() => {
+    if (errorTicketsModal) swalError(errorTicketsModal, 'Tickets');
+  }, [errorTicketsModal]);
+
+  useEffect(() => {
+    if (exitoTicketsModal) swalExito(exitoTicketsModal, 'Tickets');
+  }, [exitoTicketsModal]);
+
+  useEffect(() => {
+    if (mostrarModalSinConexion) {
+      swalAdvertencia(
+        'No tiene acceso a internet en este momento. Necesita conexión a internet para consultar información y registrar entregas.',
+        'SIN CONEXIÓN A INTERNET',
+      );
+    }
+  }, [mostrarModalSinConexion]);
+
   const reiniciarFlujo = () => {
     setValidacion(null);
     setHuella(null);
@@ -1389,9 +1420,18 @@ export default function DistintivoWorkspace({
     comboComponentesBajoMinimo.length,
   ]);
 
-  // Paso 1 & 2: Buscar y validar colegiado
+  // Paso 1 & 2: Buscar y validar colegiado (verificando primero internet y stock disponible)
   const handleBuscarValidar = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setEnLinea(false);
+      setMostrarModalSinConexion(true);
+      setErrorFlujo(
+        'No tiene conexión a internet. Necesita conexión a internet para validar al colegiado y registrar entregas.',
+      );
+      return;
+    }
+
     const q = termino.trim();
     if (q.length < 3) {
       setErrorFlujo('Ingrese un DNI o número CIP válido (mínimo 3 caracteres).');
@@ -1401,6 +1441,55 @@ export default function DistintivoWorkspace({
     reiniciarFlujo();
     setBuscando(true);
     try {
+      // 1. Validar internamente stock en vivo del almacén/sede antes de validar al colegiado
+      const catRes = await api.get('/distintivo/catalogos');
+      const freshCat: DistintivoCatalogos | null = catRes.data?.data || null;
+      if (freshCat) {
+        setCatalogos(freshCat);
+      }
+      const locEfectivoId = localId || usuarioLocalId || 0;
+      const locInfo = freshCat?.locales?.find((l) => l.id === locEfectivoId) || null;
+      const almacenEf = almacenId || locInfo?.almacenId || 0;
+      if (almacenEf > 0 && freshCat) {
+        const comboCheck =
+          freshCat.combos?.find((c) => c.id === comboSeleccionadoId) ||
+          freshCat.combos?.[0] ||
+          null;
+        if (comboCheck) {
+          const faltantes = (comboCheck.componentes || []).filter((comp) => {
+            if (!comp.productoActivo) return true;
+            if (comp.usaStock === false) return false;
+            const stockDisp = comp.stockPorAlmacen?.[almacenEf] ?? 0;
+            return stockDisp < comp.cantidad;
+          });
+          if (faltantes.length > 0) {
+            const detalle = faltantes
+              .map((c) =>
+                !c.productoActivo
+                  ? `"${c.productoNombre}" está dado de baja`
+                  : `"${c.productoNombre}" (disponible: ${c.stockPorAlmacen?.[almacenEf] ?? 0} ${c.unidadBaseAbreviatura}, requerido: ${c.cantidad} ${c.unidadBaseAbreviatura})`,
+              )
+              .join(', ');
+            setMostrarAlertaStock(true);
+            setErrorFlujo(
+              `Sin stock suficiente en el almacén seleccionado para "${comboCheck.nombre}": ${detalle}. Ingrese stock en Almacén antes de continuar.`,
+            );
+            return;
+          }
+        } else if (freshCat.productos?.length > 0) {
+          const algunoConStock = freshCat.productos.some(
+            (p) => p.usaStock === false || (p.stockPorAlmacen?.[almacenEf] ?? 0) > 0,
+          );
+          if (!algunoConStock) {
+            setMostrarAlertaStock(true);
+            setErrorFlujo(
+              'No hay stock disponible en el almacén seleccionado. Ingrese stock en Almacén antes de validar al colegiado.',
+            );
+            return;
+          }
+        }
+      }
+
       const res = await api.post('/distintivo/validar', { termino: q });
       const data: ValidacionDistintivoResult = res.data?.data;
       setValidacion(data);
@@ -1448,9 +1537,11 @@ export default function DistintivoWorkspace({
       );
       setMostrarAlertaEspecial(tieneEstadoEspecial);
     } catch (err: any) {
-      if (!err.response) {
+      if (esErrorDeRedOServidorCaido(err)) {
+        setEnLinea(false);
+        setMostrarModalSinConexion(true);
         setErrorFlujo(
-          'No se pudo conectar con el servidor backend (puerto 3001). Verifique que el servicio backend esté encendido.',
+          'No tiene conexión a internet. Necesita conexión a internet para validar al colegiado.',
         );
       } else {
         const msg = err.response?.data?.message || err.response?.data?.error;
@@ -2025,9 +2116,11 @@ export default function DistintivoWorkspace({
       }
     }
 
-    if (sinContactoColegiado && observaciones.trim().length < 5) {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setEnLinea(false);
+      setMostrarModalSinConexion(true);
       setErrorFlujo(
-        'El colegiado no registra correo electrónico ni teléfono. Debe escribir una observación obligatoria (mínimo 5 caracteres) para poder guardar.',
+        'No tiene conexión a internet. Necesita conexión a internet para registrar la entrega.',
       );
       return;
     }
@@ -5166,38 +5259,17 @@ export default function DistintivoWorkspace({
                       }
                     >
                       <label htmlFor="dist-obs" className="label-field text-xs">
-                        {sinContactoColegiado ? (
-                          <>
-                            Observaciones de la entrega (obligatoria — sin correo ni teléfono){' '}
-                            <span className="text-error">*</span>
-                          </>
-                        ) : (
-                          'Observaciones de la entrega (opcional)'
-                        )}
+                        Observaciones de la entrega (opcional)
                       </label>
                       <textarea
                         id="dist-obs"
                         rows={2}
                         maxLength={1000}
-                        required={sinContactoColegiado}
                         value={observaciones}
                         onChange={(e) => setObservaciones(e.target.value)}
-                        placeholder={
-                          sinContactoColegiado
-                            ? 'Observación obligatoria (mín. 5 caracteres) por no tener correo ni teléfono...'
-                            : 'Notas adicionales sobre la entrega en ventanilla...'
-                        }
-                        className={`input-field text-sm ${
-                          sinContactoColegiado && observaciones.trim().length < 5
-                            ? 'border-amber-400 focus:ring-amber-400'
-                            : ''
-                        }`}
+                        placeholder="Notas adicionales sobre la entrega en ventanilla..."
+                        className="input-field text-sm"
                       />
-                      {sinContactoColegiado && observaciones.trim().length < 5 && (
-                        <p className="text-[11px] text-amber-700 font-medium mt-1">
-                          El colegiado no tiene correo ni teléfono. Escriba una observación (mín. 5 caracteres) para habilitar el guardado.
-                        </p>
-                      )}
                     </div>
                   </div>
 
@@ -5305,14 +5377,6 @@ export default function DistintivoWorkspace({
                           </strong>
                         </span>
                       )}
-                      {sinContactoColegiado && (
-                        <span>
-                          Observación:{' '}
-                          <strong className={observaciones.trim().length >= 5 ? 'text-success' : 'text-error'}>
-                            {observaciones.trim().length >= 5 ? 'Lista ✓' : 'Obligatoria'}
-                          </strong>
-                        </span>
-                      )}
                     </div>
                     <button
                       type="submit"
@@ -5321,7 +5385,6 @@ export default function DistintivoWorkspace({
                         validandoPadron ||
                         (esAdminMultiSede && !localId) ||
                         !seleccionEntregaValida ||
-                        (sinContactoColegiado && observaciones.trim().length < 5) ||
                         (tipoEntrega === 'TITULAR' &&
                           huelleroActivoSede &&
                           !huella) ||

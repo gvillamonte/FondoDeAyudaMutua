@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import api from '@/lib/api';
+import { swalError, swalExito } from '@/lib/swal';
 
 interface AdminTicketItem {
   id: number;
@@ -72,6 +73,14 @@ function DetalleTicketsContent() {
   useEffect(() => {
     void cargarTickets();
   }, [cargarTickets]);
+
+  useEffect(() => {
+    if (errorMsg) swalError(errorMsg, 'Atención');
+  }, [errorMsg]);
+
+  useEffect(() => {
+    if (successMsg) swalExito(successMsg, 'Operación Exitosa');
+  }, [successMsg]);
 
   const resumen = useMemo(() => {
     return {

@@ -758,8 +758,8 @@ describe('DistintivoService - Integración de Tickets Automáticos y Tipos de Co
     ).rejects.toThrow(ConflictException);
   });
 
-  it('permite guardar entrega de colegiado Ordinario sin correo ni celular (solo alerta) exigiendo observación obligatoria', async () => {
-    await service.registrarMisTickets({ modo: 'INDIVIDUAL', numeros: ['777'] }, '40');
+  it('permite guardar entrega de colegiado Ordinario y Vitalicio sin correo ni celular sin exigir observación obligatoria', async () => {
+    await service.registrarMisTickets({ modo: 'INDIVIDUAL', numeros: ['777', '778'] }, '40');
     validacionesMap.set(7, {
       id: 7,
       campana_id: 1,
@@ -776,34 +776,51 @@ describe('DistintivoService - Integración de Tickets Automáticos y Tipos de Co
       local_id: 1,
       fecha_ingreso_colegiado: new Date('2020-05-10'),
     });
+    validacionesMap.set(8, {
+      id: 8,
+      campana_id: 1,
+      colegiado_id: 1008,
+      cip: '888888',
+      dni: '48888888',
+      nombre_completo: 'VITALICIO SIN CONTACTO',
+      tipo_asociado: 'Vitalicio',
+      estado_colegiado: 'Normal',
+      capitulo: 'INGENIERIA CIVIL',
+      celular_registrado: '',
+      email_registrado: '',
+      elegible: 1,
+      local_id: 1,
+      fecha_ingreso_colegiado: new Date('1990-05-10'),
+    });
 
-    // Sin observación -> debe rechazar
-    await expect(
-      service.registrarEntrega(
-        {
-          validacionId: 7,
-          tipoEntrega: 'TITULAR',
-          huellaPngBase64: `data:image/png;base64,${TINY_PNG_BASE64}`,
-          productos: [{ productoId: 2, cantidad: 1 }],
-        } as any,
-        '40',
-      ),
-    ).rejects.toThrow(BadRequestException);
-
-    // Con observación obligatoria -> permite guardar
-    const entrega = await service.registrarEntrega(
+    // Ordinario sin correo, sin celular y sin observación -> permite guardar
+    const entregaOrd = await service.registrarEntrega(
       {
         validacionId: 7,
         tipoEntrega: 'TITULAR',
-        observaciones: 'Colegiado no cuenta con correo ni teléfono registrado en padrón.',
         huellaPngBase64: `data:image/png;base64,${TINY_PNG_BASE64}`,
         productos: [{ productoId: 2, cantidad: 1 }],
       } as any,
       '40',
     );
-    expect(entrega.numeroVale).toBe('777');
-    expect(entrega.celularColegiado).toBeNull();
-    expect(entrega.emailColegiado).toBe('');
+    expect(entregaOrd.numeroVale).toBe('777');
+    expect(entregaOrd.celularColegiado).toBeNull();
+    expect(entregaOrd.emailColegiado).toBe('');
+
+    // Vitalicio sin correo, sin celular y sin observación -> permite guardar
+    const entregaVit = await service.registrarEntrega(
+      {
+        validacionId: 8,
+        tipoEntrega: 'TITULAR',
+        numeroPadron: '001',
+        huellaPngBase64: `data:image/png;base64,${TINY_PNG_BASE64}`,
+        productos: [{ productoId: 2, cantidad: 1 }],
+      } as any,
+      '40',
+    );
+    expect(entregaVit.numeroVale).toBe('778');
+    expect(entregaVit.celularColegiado).toBeNull();
+    expect(entregaVit.emailColegiado).toBe('');
   });
 
   it('cubre TRANSFERIDO_A_CUSCO e INCORPORADO <= 2025 con tickets automáticos, y garantiza que colegiados NO elegibles no consumen tickets', async () => {

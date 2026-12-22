@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import api from '@/lib/api';
+import { swalError, swalExito } from '@/lib/swal';
 
 interface SedeHuelleroConfig {
   id: number;
@@ -44,6 +45,14 @@ export default function ConfiguracionHuelleroSedesPage() {
   useEffect(() => {
     void cargarSedes();
   }, []);
+
+  useEffect(() => {
+    if (error) swalError(error, 'Error');
+  }, [error]);
+
+  useEffect(() => {
+    if (toast) swalExito(toast, 'Configuración Actualizada');
+  }, [toast]);
 
   const handleToggle = async (
     sede: SedeHuelleroConfig,

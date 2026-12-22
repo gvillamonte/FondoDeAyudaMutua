@@ -2558,11 +2558,9 @@ export class DistintivoService {
     const tieneEmailValidoEntrega = EMAIL_REGEX.test(emailDestinoEntrega);
     const celNorm = this.normalizarCelularPeru(val.celular_registrado);
     const esVitalicioEntrega = String(val.tipo_asociado || '').toUpperCase().includes('VITALICIO');
-    if (!tieneEmailValidoEntrega && !celNorm && String(dto.observaciones || '').trim().length < 5) {
-      throw new BadRequestException(
-        'El colegiado no registra correo electrónico ni teléfono válido. Debe ingresar una observación obligatoria (mínimo 5 caracteres) para guardar.',
-      );
-    }
+    // Si no tiene correo ni teléfono, se permite guardar igual (tanto Ordinario como Vitalicio) sin exigir observación obligatoria
+    void tieneEmailValidoEntrega;
+    void celNorm;
     let numeroPadron: string | null = esVitalicioEntrega ? rawPadron : null;
     const opRolPadron = String(usuarioRows?.[0]?.rol || '').toUpperCase();
     const opLocIdPadron =

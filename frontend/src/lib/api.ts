@@ -1,4 +1,6 @@
 import axios from 'axios';
+import Swal from 'sweetalert2';
+import { swalAdvertencia, swalError, swalExito } from '@/lib/swal';
 
 const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL || '/api',
@@ -29,7 +31,39 @@ function processQueue(error: any, token: string | null) {
 }
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (typeof window !== 'undefined') {
+      const method = String(response.config?.method || 'get').toLowerCase();
+      const url = String(response.config?.url || '');
+      const silent = Boolean(response.config?.headers?.['x-silent-swal']);
+      const esAccionLecturaOAuth =
+        url.includes('/auth/') ||
+        url.includes('/validar') ||
+        url.includes('/consulta') ||
+        url.includes('/buscar') ||
+        url.includes('/exportar') ||
+        url.includes('/whatsapp') ||
+        url.includes('/notificaciones') ||
+        url.includes('/firma-remota') ||
+        url.includes('/reporte');
+      if (!silent && !esAccionLecturaOAuth && ['post', 'put', 'patch', 'delete'].includes(method)) {
+        const msgServidor = response.data?.message;
+        const msgDefault =
+          method === 'delete'
+            ? 'Registro eliminado correctamente.'
+            : method === 'put' || method === 'patch'
+              ? 'Cambios actualizados correctamente.'
+              : 'Registro guardado correctamente.';
+        const texto = typeof msgServidor === 'string' && msgServidor.trim() ? msgServidor : msgDefault;
+        setTimeout(() => {
+          if (!Swal.isVisible()) {
+            swalExito(texto, 'Operación Exitosa');
+          }
+        }, 0);
+      }
+    }
+    return response;
+  },
   async (error) => {
     // Si no hay respuesta del servidor (error de red, conexión rechazada o caída)
     if (!error.response) {
@@ -117,6 +151,27 @@ api.interceptors.response.use(
         return Promise.reject(refreshError);
       } finally {
         isRefreshing = false;
+      }
+    }
+
+    if (typeof window !== 'undefined' && !originalRequest?.headers?.['x-silent-swal']) {
+      const status = error.response?.status;
+      if (status !== 401) {
+        const raw =
+          error.response?.data?.error ||
+          error.response?.data?.message ||
+          error.friendlyMessage ||
+          'Ocurrió un error al procesar la solicitud.';
+        const texto = Array.isArray(raw) ? raw.join('. ') : String(raw);
+        setTimeout(() => {
+          if (!Swal.isVisible()) {
+            if (!error.response) {
+              swalAdvertencia(texto, 'SIN CONEXIÓN');
+            } else {
+              swalError(texto, 'Atención');
+            }
+          }
+        }, 0);
       }
     }
 

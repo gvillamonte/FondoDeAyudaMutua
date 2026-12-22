@@ -1227,6 +1227,19 @@ export default function DistintivoWorkspace({
   }, [errorTicketsModal]);
 
   useEffect(() => {
+    if (errorHuella) swalError(errorHuella, 'Huella Digital');
+  }, [errorHuella]);
+
+  useEffect(() => {
+    if (!diagnosticoSecugen) return;
+    if (diagnosticoSecugen.lectorDetectado) {
+      swalExito(diagnosticoSecugen.mensaje, 'Lector SecuGen');
+    } else {
+      swalAdvertencia(diagnosticoSecugen.mensaje, 'Lector SecuGen');
+    }
+  }, [diagnosticoSecugen]);
+
+  useEffect(() => {
     if (exitoTicketsModal) swalExito(exitoTicketsModal, 'Tickets');
   }, [exitoTicketsModal]);
 
@@ -2820,18 +2833,6 @@ export default function DistintivoWorkspace({
             </div>
           </form>
 
-          {errorFlujo && (
-            <div role="alert" className="p-4 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800 font-medium">
-              {errorFlujo}
-            </div>
-          )}
-
-          {exitoFlujo && (
-            <div className="p-4 rounded-lg bg-green-50 border border-green-200 text-sm text-green-800 font-medium">
-              {exitoFlujo}
-            </div>
-          )}
-
           {/* PANTALLA POST-ENTREGA */}
           {entregaRegistrada && (
             <div className="card border-green-300 bg-green-50/30 space-y-5">
@@ -4144,26 +4145,6 @@ export default function DistintivoWorkspace({
                       </div>
                     )}
 
-                    {diagnosticoSecugen && (
-                      <div
-                        className={`p-3 rounded-lg border text-xs font-medium ${
-                          diagnosticoSecugen.lectorDetectado
-                            ? 'bg-green-50 border-green-200 text-green-800'
-                            : diagnosticoSecugen.servicioActivo
-                              ? 'bg-amber-50 border-amber-200 text-amber-900'
-                              : 'bg-red-50 border-red-200 text-red-800'
-                        }`}
-                      >
-                        {diagnosticoSecugen.mensaje}
-                      </div>
-                    )}
-
-                    {errorHuella && (
-                      <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 font-medium">
-                        {errorHuella}
-                      </div>
-                    )}
-
                     <div className="flex flex-wrap items-center gap-4">
                       <div className="w-32 h-40 rounded-lg border border-border-main bg-white flex items-center justify-center overflow-hidden flex-shrink-0">
                         {huella ? (
@@ -4359,6 +4340,10 @@ export default function DistintivoWorkspace({
                                         margin: 1,
                                       });
                                       setQrFirmaDataUrl(qrUrl);
+                                      swalExito(
+                                        'Código QR de firma generado. Pida al colegiado que lo escanee con su celular.',
+                                        'QR Generado',
+                                      );
                                     } catch {
                                       setQrFirmaDataUrl(null);
                                     }
@@ -4413,6 +4398,10 @@ export default function DistintivoWorkspace({
                                         margin: 1,
                                       });
                                       setQrFirmaDataUrl(qrUrl);
+                                      swalExito(
+                                        'Código QR de firma generado. Pida al colegiado que lo escanee con su celular.',
+                                        'QR Generado',
+                                      );
                                     } catch {
                                       setQrFirmaDataUrl(null);
                                     }

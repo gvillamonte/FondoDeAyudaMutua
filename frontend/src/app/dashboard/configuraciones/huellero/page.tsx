@@ -187,7 +187,7 @@ export default function ConfiguracionHuelleroSedesPage() {
                 <th className="px-4 py-3 font-semibold text-center">Firma Digital</th>
                 <th className="px-4 py-3 font-semibold text-center">N° de Padrón (Todos)</th>
                 <th className="px-4 py-3 font-semibold text-center">Ticket Automático</th>
-                <th className="px-4 py-3 font-semibold text-center">Modificar Titular / Tercero</th>
+                <th className="px-4 py-3 font-semibold text-center">Editar Entregas (Operador)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-main">

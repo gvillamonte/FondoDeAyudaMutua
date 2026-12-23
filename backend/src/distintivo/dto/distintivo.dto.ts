@@ -842,3 +842,13 @@ export class ActualizarDatosTerceroEntregaDto {
   @MaxLength(1000)
   observaciones?: string;
 }
+
+export class ActualizarFechaEntregaDto {
+  @ApiProperty({ example: '2026-12-22T14:30' })
+  @Transform(({ value }) => String(value ?? '').trim())
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?$/, {
+    message: 'Formato de fecha y hora inválido (YYYY-MM-DDTHH:mm).',
+  })
+  fechaEntrega: string;
+}

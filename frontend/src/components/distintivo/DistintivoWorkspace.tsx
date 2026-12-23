@@ -249,6 +249,10 @@ export default function DistintivoWorkspace({
   const [nuevoPadronModal, setNuevoPadronModal] = useState('');
   const [guardandoPadronModal, setGuardandoPadronModal] = useState(false);
   const [errorPadronModal, setErrorPadronModal] = useState<string | null>(null);
+  const [editandoFechaModal, setEditandoFechaModal] = useState(false);
+  const [nuevaFechaModal, setNuevaFechaModal] = useState('');
+  const [guardandoFechaModal, setGuardandoFechaModal] = useState(false);
+  const [errorFechaModal, setErrorFechaModal] = useState<string | null>(null);
   // Regularizar entrega TITULAR -> TERCERO (Carta Poder) desde el detalle del reporte
   const [regularizarTerceroOpen, setRegularizarTerceroOpen] = useState(false);
   const [regTerDni, setRegTerDni] = useState('');
@@ -994,6 +998,9 @@ export default function DistintivoWorkspace({
     setEditandoPadronModal(false);
     setNuevoPadronModal(detalleEntregaModal?.numeroPadron || '');
     setErrorPadronModal(null);
+    setEditandoFechaModal(false);
+    setNuevaFechaModal('');
+    setErrorFechaModal(null);
     setRegTerDni('');
     setRegTerNombre('');
     setRegTerParentesco('');
@@ -1028,6 +1035,54 @@ export default function DistintivoWorkspace({
       setErrorValeModal(Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo actualizar el ticket/vale.');
     } finally {
       setGuardandoValeModal(false);
+    }
+  };
+
+  const formatInputFechaLima = (iso?: string | null) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const parts = new Intl.DateTimeFormat('sv-SE', {
+      timeZone: 'America/Lima',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+      .format(d)
+      .replace(' ', 'T');
+    return parts.slice(0, 16);
+  };
+
+  const handleGuardarFechaModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detalleEntregaModal) return;
+    const valor = nuevaFechaModal.trim();
+    if (!valor) {
+      setErrorFechaModal('Seleccione una fecha y hora válida.');
+      return;
+    }
+    setGuardandoFechaModal(true);
+    setErrorFechaModal(null);
+    try {
+      const res = await api.patch(`/distintivo/entregas/${detalleEntregaModal.id}/fecha-entrega`, {
+        fechaEntrega: valor,
+      });
+      const fechaActualizada = res.data?.data?.fechaEntrega || `${valor}:00-05:00`;
+      setDetalleEntregaModal((prev) =>
+        prev ? { ...prev, fechaEntrega: fechaActualizada } : prev,
+      );
+      setEditandoFechaModal(false);
+      setExitoFlujo(`✓ Fecha de entrega de ${detalleEntregaModal.codigo} actualizada.`);
+      void cargarReporte();
+    } catch (err: any) {
+      const msg = err?.response?.data?.error || err?.response?.data?.message;
+      setErrorFechaModal(
+        Array.isArray(msg) ? msg.join('. ') : msg || 'No se pudo actualizar la fecha de entrega.',
+      );
+    } finally {
+      setGuardandoFechaModal(false);
     }
   };
 
@@ -6711,7 +6766,33 @@ export default function DistintivoWorkspace({
                       timeZone: 'America/Lima',
                       dateStyle: 'medium',
                       timeStyle: 'short',
-                    })}{' '}
+                    })}
+                  </span>
+                  {detalleEntregaModal.estado === 'ENTREGADO' &&
+                    (esAdminMultiSede ||
+                      ((Boolean(detalleEntregaModal.regularizacionTerceroHabilitada) ||
+                        Boolean(
+                          catalogos?.locales?.find((l) => l.id === detalleEntregaModal.localId)
+                            ?.regularizarTerceroActivo,
+                        )) &&
+                        String(detalleEntregaModal.entregadoPor || '') ===
+                          String(usuarioActualId || ''))) &&
+                    !editandoFechaModal && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNuevaFechaModal(formatInputFechaLima(detalleEntregaModal.fechaEntrega));
+                          setErrorFechaModal(null);
+                          setEditandoValeModal(false);
+                          setEditandoPadronModal(false);
+                          setEditandoFechaModal(true);
+                        }}
+                        className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-white text-[11px] font-semibold"
+                      >
+                        Editar Fecha
+                      </button>
+                    )}
+                  <span>
                     • Sede: {detalleEntregaModal.localNombre || 'No registrada'} • Vale:{' '}
                     {detalleEntregaModal.numeroVale ? `#${detalleEntregaModal.numeroVale}` : '—'}
                   </span>
@@ -6747,6 +6828,40 @@ export default function DistintivoWorkspace({
                     </button>
                   )}
                 </div>
+                {editandoFechaModal && (
+                  <form onSubmit={handleGuardarFechaModal} className="mt-2 flex flex-wrap items-center gap-2">
+                    <input
+                      type="datetime-local"
+                      value={nuevaFechaModal}
+                      onChange={(e) => setNuevaFechaModal(e.target.value)}
+                      disabled={guardandoFechaModal}
+                      className="px-2 py-1 rounded text-xs font-mono text-text-main bg-white border border-white/60 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={guardandoFechaModal}
+                      className="px-2.5 py-1 rounded bg-white text-[#8f0404] text-xs font-bold hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      {guardandoFechaModal ? 'Guardando...' : 'Guardar'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={guardandoFechaModal}
+                      onClick={() => {
+                        setEditandoFechaModal(false);
+                        setErrorFechaModal(null);
+                      }}
+                      className="px-2 py-1 rounded bg-white/20 text-white text-xs font-semibold hover:bg-white/30"
+                    >
+                      Cancelar
+                    </button>
+                    {errorFechaModal && (
+                      <span className="text-[11px] bg-red-950/70 text-red-100 px-2 py-0.5 rounded">
+                        {errorFechaModal}
+                      </span>
+                    )}
+                  </form>
+                )}
                 {esAdminMultiSede && editandoPadronModal && (
                   <form onSubmit={handleGuardarPadronModal} className="mt-2 flex flex-wrap items-center gap-2">
                     <input

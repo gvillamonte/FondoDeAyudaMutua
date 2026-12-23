@@ -28,6 +28,7 @@ import {
   ActualizarBiometriaEntregaDto,
   ActualizarConfigSedeDto,
   ActualizarDatosTerceroEntregaDto,
+  ActualizarFechaEntregaDto,
   ActualizarNumeroPadronEntregaDto,
   ActualizarNumeroValeEntregaDto,
   ActualizarTicketUsuarioDto,
@@ -956,6 +957,26 @@ export class DistintivoController {
     const data = await this.distintivoService.actualizarNumeroPadronEntrega(
       id,
       dto.numeroPadron,
+      req.user?.sub,
+      extractClientIp(req),
+      req.headers?.['user-agent'],
+    );
+    return this.ok(data);
+  }
+
+  @Patch('entregas/:id/fecha-entrega')
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(...ROLES_DISTINTIVO)
+  @ApiOperation({ summary: 'Editar fecha y hora de una entrega registrada (Admin/SuperAdmin u operador habilitado desde Configuración)' })
+  async actualizarFechaEntrega(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarFechaEntregaDto,
+    @Req() req: any,
+  ) {
+    const data = await this.distintivoService.actualizarFechaEntrega(
+      id,
+      dto.fechaEntrega,
       req.user?.sub,
       extractClientIp(req),
       req.headers?.['user-agent'],

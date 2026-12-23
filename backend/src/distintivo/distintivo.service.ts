@@ -6604,6 +6604,86 @@ export class DistintivoService {
     return { id: entregaId, numeroPadron: nuevoPadron };
   }
 
+  async actualizarFechaEntrega(
+    entregaId: number,
+    fechaEntrega: string,
+    userId?: string,
+    ip?: string,
+    userAgent?: string,
+  ) {
+    const raw = String(fechaEntrega || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?$/.test(raw)) {
+      throw new BadRequestException('Formato de fecha y hora inválido (YYYY-MM-DDTHH:mm).');
+    }
+    const fechaSql = raw.replace('T', ' ') + (raw.length === 16 ? ':00' : '');
+
+    const rows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 e.id, e.codigo, e.fecha_entrega, e.estado, e.entregado_por,
+          ISNULL(e.regularizacion_tercero_habilitada, 0) AS regularizacion_tercero_habilitada,
+          ISNULL(l.regularizar_tercero_activo, 0) AS sede_regularizar_activo
+        FROM dbo.distintivo_entregas e
+        LEFT JOIN dbo.locales l ON l.id = e.local_id
+        WHERE e.id = ${entregaId}`,
+    );
+    const entrega = rows?.[0];
+    if (!entrega) {
+      throw new NotFoundException('La entrega indicada no existe.');
+    }
+    if (String(entrega.estado) === 'ANULADO') {
+      throw new ConflictException('No se puede modificar la fecha de una entrega anulada.');
+    }
+
+    const userRows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`SELECT TOP 1 u.id, UPPER(ISNULL(r.codigo, '')) AS rol
+        FROM dbo.usuarios u
+        LEFT JOIN dbo.roles r ON r.id = u.rol_id
+        WHERE u.id = TRY_CONVERT(INT, ${userId || null})`,
+    );
+    const rol = String(userRows?.[0]?.rol || '');
+    const esAdmin = rol === 'ADMINISTRADOR' || rol === 'SUPER_ADMINISTRADOR';
+    const esMismoOperador = String(entrega.entregado_por || '') === String(userId || '');
+    const tienePermisoConfig =
+      esMismoOperador &&
+      (this.toBool(entrega.sede_regularizar_activo) ||
+        this.toBool(entrega.regularizacion_tercero_habilitada));
+
+    if (!esAdmin && !tienePermisoConfig) {
+      throw new ForbiddenException(
+        'Solo un Administrador, Super Administrador o un usuario habilitado desde Configuración puede modificar la fecha de entrega.',
+      );
+    }
+
+    const updatedRows = await this.prisma.$queryRaw<any[]>(
+      Prisma.sql`UPDATE dbo.distintivo_entregas
+        SET fecha_entrega = TRY_CONVERT(DATETIME2, ${fechaSql}),
+            updated_at = GETDATE()
+        OUTPUT INSERTED.fecha_entrega AS fecha_entrega
+        WHERE id = ${entregaId}`,
+    );
+    const nuevaFechaDb = updatedRows?.[0]?.fecha_entrega;
+    if (!nuevaFechaDb) {
+      throw new BadRequestException('La fecha y hora ingresadas no son válidas.');
+    }
+    const nuevaFechaIso = this.toLimaIso(nuevaFechaDb);
+
+    await this.auditService.log({
+      userId: String(userId || ''),
+      action: 'UPDATE',
+      entity: 'distintivo_entrega',
+      entityId: String(entregaId),
+      changes: {
+        subAction: 'ADMIN_ACTUALIZAR_FECHA_ENTREGA',
+        codigo: String(entrega.codigo),
+        anterior: entrega.fecha_entrega ? this.toLimaIso(entrega.fecha_entrega) : null,
+        nuevo: nuevaFechaIso,
+      },
+      ipAddress: ip,
+      userAgent,
+    });
+
+    return { id: entregaId, fechaEntrega: nuevaFechaIso };
+  }
+
   async cambiarEstadoTicketAdmin(
     ticketId: number,
     dto: { estado: 'DISPONIBLE' | 'BLOQUEADO' },
